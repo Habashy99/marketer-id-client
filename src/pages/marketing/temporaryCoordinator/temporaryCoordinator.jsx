@@ -92,6 +92,7 @@ function TemporaryCoordinators() {
             setError("");
         } catch (err) {
             console.error("Fetch temporary coordinators:", err);
+
             setError(
                 err.message || "فشل تحميل بيانات المنسقين المؤقتين."
             );
@@ -118,6 +119,7 @@ function TemporaryCoordinators() {
             setCompaniesError("");
         } catch (err) {
             console.error("Fetch advertising companies:", err);
+
             setCompaniesError(
                 err.message || "فشل تحميل الشركات الإعلانية."
             );
@@ -276,79 +278,142 @@ function TemporaryCoordinators() {
     // ==========================================
 
     const closeCoordinatorModal = () => {
+        if (saving) return;
+
         setModalOpen(false);
         setEditingCoordinator(null);
     };
 
     // ==========================================
+    // NORMALIZE OPTIONAL FIELDS
+    // ==========================================
+
+const normalizeOptionalValue = (value) => {
+    if (
+        value === undefined ||
+        value === null ||
+        value === "" ||
+        value === "null" ||
+        value === "undefined"
+    ) {
+        return null;
+    }
+
+    const normalized = String(value).trim();
+
+    if (
+        normalized === "" ||
+        normalized === "null" ||
+        normalized === "undefined"
+    ) {
+        return null;
+    }
+
+    return normalized;
+};
+
+    // ==========================================
     // CREATE / UPDATE TEMPORARY COORDINATOR
     // ==========================================
 
-    const handleSave = async (data) => {
-        const isEditing = Boolean(editingCoordinator);
+const handleSave = async (data) => {
+    const isEditing = Boolean(editingCoordinator);
 
-        if (isEditing && !canEditTemporaryCoordinator) {
-            throw new Error("ليس لديك صلاحية تعديل الاستثناء.");
+    if (isEditing && !canEditTemporaryCoordinator) {
+        throw new Error("ليس لديك صلاحية تعديل الاستثناء.");
+    }
+
+    if (!isEditing && !canCreateTemporaryCoordinator) {
+        throw new Error("ليس لديك صلاحية إنشاء مناديب مؤقتة.");
+    }
+
+    setSaving(true);
+
+    try {
+        const motherCompany = normalizeOptionalValue(
+            data?.mother_company
+        );
+
+        const advertisingCompanyId = normalizeOptionalValue(
+            data?.advertising_company_id
+        );
+
+        // تحقق من رقم شركة الدعاية فقط إذا تم اختياره.
+        if (
+            advertisingCompanyId !== null &&
+            (
+                !/^\d+$/.test(advertisingCompanyId) ||
+                Number(advertisingCompanyId) <= 0 ||
+                !Number.isSafeInteger(Number(advertisingCompanyId))
+            )
+        ) {
+            throw new Error("رقم شركة الدعاية غير صحيح.");
         }
 
-        if (!isEditing && !canCreateTemporaryCoordinator) {
-            throw new Error("ليس لديك صلاحية إنشاء مناديب مؤقتة.");
-        }
+        const payload = {
+            ...data,
+            mother_company: motherCompany,
+            advertising_company_id:
+                advertisingCompanyId === null
+                    ? null
+                    : Number(advertisingCompanyId),
+        };
 
-        setSaving(true);
+        console.log("Temporary coordinator payload:", payload);
 
-        try {
-            const response = await sendHttpReq(
-                isEditing
-                    ? `temporary-coordinators/${editingCoordinator.id}`
-                    : "temporary-coordinators",
-                isEditing ? "PUT" : "POST",
-                data
-            );
+        const response = await sendHttpReq(
+            isEditing
+                ? `temporary-coordinators/${editingCoordinator.id}`
+                : "temporary-coordinators",
+            isEditing ? "PUT" : "POST",
+            payload
+        );
 
-            if (!response?.coordinator) {
-                throw new Error(
-                    response?.message ||
-                    (isEditing
-                        ? "فشل تعديل المنسق المؤقت."
-                        : "فشل إضافة المنسق المؤقت.")
-                );
-            }
-
-            if (isEditing) {
-                setCoordinators((previous) =>
-                    previous.map((item) =>
-                        item.id === editingCoordinator.id
-                            ? response.coordinator
-                            : item
-                    )
-                );
-            } else {
-                setCoordinators((previous) => [
-                    response.coordinator,
-                    ...previous,
-                ]);
-            }
-
-            closeCoordinatorModal();
-        } catch (err) {
-            console.error(
-                isEditing
-                    ? "Update temporary coordinator:"
-                    : "Create temporary coordinator:",
-                err
-            );
-
+        if (!response?.coordinator) {
             throw new Error(
-                err.message ||
+                response?.message ||
                 (isEditing
                     ? "فشل تعديل المنسق المؤقت."
                     : "فشل إضافة المنسق المؤقت.")
             );
-        } finally {
-            setSaving(false);
         }
-    };
+
+        if (isEditing) {
+            setCoordinators((previous) =>
+                previous.map((item) =>
+                    item.id === editingCoordinator.id
+                        ? response.coordinator
+                        : item
+                )
+            );
+        } else {
+            setCoordinators((previous) => [
+                response.coordinator,
+                ...previous,
+            ]);
+        }
+
+        setModalOpen(false);
+        setEditingCoordinator(null);
+
+    } catch (err) {
+        console.error(
+            isEditing
+                ? "Update temporary coordinator:"
+                : "Create temporary coordinator:",
+            err
+        );
+
+        throw new Error(
+            err.message ||
+            (isEditing
+                ? "فشل تعديل المنسق المؤقت."
+                : "فشل إضافة المنسق المؤقت.")
+        );
+    } finally {
+        setSaving(false);
+    }
+};
 
     // ==========================================
     // DELETE TEMPORARY COORDINATOR
@@ -594,7 +659,7 @@ function TemporaryCoordinators() {
                                     onClick={openCompanyModal}
                                     className="rounded-lg border border-orange-600 bg-white px-5 py-3 font-semibold text-orange-600 transition hover:bg-orange-50"
                                 >
-                                    إدارة الشركات الدعايا
+                                    إدارة الشركات الدعائية
                                 </button>
                             )}
 
@@ -602,10 +667,6 @@ function TemporaryCoordinators() {
                                 <button
                                     type="button"
                                     onClick={openCreateModal}
-                                    disabled={
-                                        companiesLoading ||
-                                        companies.length === 0
-                                    }
                                     className="rounded-lg bg-orange-600 px-5 py-3 font-semibold text-white transition hover:bg-orange-700 disabled:cursor-not-allowed disabled:opacity-50"
                                 >
                                     إضافة منسق مؤقت +
@@ -700,7 +761,7 @@ function TemporaryCoordinators() {
 
                                 <div>
                                     <label className="mb-2 block text-sm font-semibold text-gray-700">
-                                        الشركة الدعايا
+                                        الشركة الدعائية
                                     </label>
 
                                     <input
@@ -709,7 +770,7 @@ function TemporaryCoordinators() {
                                         onChange={(event) =>
                                             setAdvertisingCompanySearch(event.target.value)
                                         }
-                                        placeholder="ابحث باسم الشركة الدعايا..."
+                                        placeholder="ابحث باسم الشركة الدعائية..."
                                         className="w-full rounded-lg border border-gray-300 px-4 py-3 outline-none transition focus:border-orange-500 focus:ring-2 focus:ring-orange-100"
                                     />
                                 </div>
@@ -751,7 +812,7 @@ function TemporaryCoordinators() {
                             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-gray-200 p-5">
                                 <div>
                                     <h2 className="text-xl font-bold text-gray-800">
-                                        قائمة الاستثناءات الموقتة
+                                        قائمة الاستثناءات المؤقتة
                                     </h2>
 
                                     <p className="mt-1 text-sm text-gray-500">
@@ -854,14 +915,14 @@ function TemporaryCoordinators() {
                                                                 </td>
 
                                                                 <td className="whitespace-nowrap px-4 py-4">
-                                                                    {coordinator.mother_company_name ??
-                                                                        coordinator.mother_company ??
+                                                                    {coordinator.mother_company_name ||
+                                                                        coordinator.mother_company ||
                                                                         "-"}
                                                                 </td>
 
                                                                 <td className="whitespace-nowrap px-4 py-4">
-                                                                    {coordinator.advertising_company_name ??
-                                                                        coordinator.advertising_company ??
+                                                                    {coordinator.advertising_company_name ||
+                                                                        coordinator.advertising_company ||
                                                                         "-"}
                                                                 </td>
 
@@ -952,6 +1013,8 @@ function TemporaryCoordinators() {
                     dir="rtl"
                     className="fixed inset-0 z-70 flex items-center justify-center overflow-y-auto bg-black/50 p-4"
                     onClick={() => {
+                        if (companySaving || deletingCompanyId !== null) return;
+
                         setCompanyModalOpen(false);
                         setCompanyActionError("");
                     }}

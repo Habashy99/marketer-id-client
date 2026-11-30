@@ -1,46 +1,50 @@
-
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import Header from "../../header.jsx";
 import { sendHttpReq } from "../../../lib/httpHandler.jsx";
 
-import {
-  getDailyExchangeData,
-  getExchangeByDate,
-  getSupplierExchangePrice,
-  getSupplierFactorsData,
-  saveSupplierFactorsData,
-} from "./data/dailyExchangeStorage.js";
+const ALLOWED_FILE_EXTENSIONS = [
+  "jpg",
+  "jpeg",
+  "png",
+  "webp",
+  "pdf",
+  "xls",
+  "xlsx",
+];
 
-import {
-  ALLOWED_FILE_EXTENSIONS,
-  MAX_ATTACHMENT_SIZE,
-  STICKY_COLUMN_CLASSES,
-  STICKY_HEADER_CLASSES,
-} from "./data/constantsSupplierFactors.js";
+const MAX_ATTACHMENT_SIZE = 20 * 1024 * 1024;
+const API_URL = "http://127.0.0.1:3000";
 
-/* -------------------------------------------------------------------------- */
-/* Constants                                                                  */
-/* -------------------------------------------------------------------------- */
-
-const getLocalToday = () => {
-  const now = new Date();
-  const year = now.getFullYear();
-  const month = String(now.getMonth() + 1).padStart(2, "0");
-  const day = String(now.getDate()).padStart(2, "0");
-
-  return `${year}-${month}-${day}`;
+const STICKY_HEADER_CLASSES = {
+  number: "sticky right-0 top-0 z-50 min-w-12",
+  code: "sticky right-12 top-0 z-50 min-w-32",
+  name: "sticky right-44 top-0 z-50 min-w-56",
+  base: "sticky right-[22rem] top-0 z-50 min-w-32",
 };
 
-const TODAY = getLocalToday();
-const STORAGE_VERSION_KEY = "supplierFactorsSchemaVersion";
-const STORAGE_VERSION = "2";
+const STICKY_COLUMN_CLASSES = {
+  number: "sticky right-0 z-30 min-w-12",
+  code: "sticky right-12 z-30 min-w-32",
+  name: "sticky right-44 z-30 min-w-56",
+  base: "sticky right-[22rem] z-30 min-w-32",
+};
 
 /* -------------------------------------------------------------------------- */
 /* Helpers                                                                    */
 /* -------------------------------------------------------------------------- */
 
-const cloneObject = (value) => JSON.parse(JSON.stringify(value || {}));
+const getLocalToday = () => {
+  const date = new Date();
+
+  return [
+    date.getFullYear(),
+    String(date.getMonth() + 1).padStart(2, "0"),
+    String(date.getDate()).padStart(2, "0"),
+  ].join("-");
+};
+
+const TODAY = getLocalToday();
 
 const normalizeId = (value) => String(value ?? "").trim();
 
@@ -51,136 +55,108 @@ const normalizeText = (value) =>
     .toLowerCase();
 
 const getStableProductKey = (product) => {
-  const itemean = normalizeId(product?.itemean);
+  if (product?.key) return String(product.key);
 
+  const itemean = normalizeId(product?.itemean);
   if (itemean) return `itemean:${itemean}`;
 
   const barcode = normalizeId(product?.barcode);
-
   if (barcode) return `barcode:${barcode}`;
 
-  const name = normalizeText(product?.name ?? product?.a_name);
+  const id = normalizeId(product?.id ?? product?.productId);
+  if (id) return `id:${id}`;
 
-  if (name) return `name:${name}`;
-
-  return `legacy:${normalizeId(product?.id)}`;
+  return `name:${normalizeText(product?.name)}`;
 };
 
-const normalizeProductSupplier = (supplier) => {
-  if (!supplier) return null;
+const normalizeProductSupplier = (supplier) => ({
+  ...supplier,
+  id: normalizeId(supplier.id),
 
-  if (typeof supplier === "string" || typeof supplier === "number") {
-    const id = normalizeId(supplier);
+  products: (supplier.products || []).map((product) => ({
+    ...product,
+    id: Number(product.id ?? product.productId),
+    productId: Number(product.productId ?? product.id),
+    key: getStableProductKey(product),
+    itemean: normalizeId(product.itemean),
+    barcode: normalizeId(product.barcode),
+    type: String(product.type || "white").toLowerCase(),
+  })),
 
-    return id
-      ? {
-          supplierId: id,
-          supplierName: id,
-        }
-      : null;
-  }
+  periods: (supplier.periods || []).map((period) => ({
+    ...period,
+    supplierId: normalizeId(period.supplierId ?? supplier.id),
+    additionalAmount: Number(period.additionalAmount ?? 0),
+    productFactors: period.productFactors || {},
+    productTypes: period.productTypes || {},
+    overrides: period.overrides || {},
 
-  const supplierId = normalizeId(
-    supplier.supplierId ??
-      supplier.supplier_id ??
-      supplier.id ??
-      supplier.code,
-  );
+    productsSnapshot: (period.productsSnapshot || []).map((product) => ({
+      ...product,
+      id: Number(product.id ?? product.productId),
+      productId: Number(product.productId ?? product.id),
+      key: getStableProductKey(product),
+    })),
 
-  const supplierName = String(
-    supplier.supplierName ??
-      supplier.supplier_name ??
-      supplier.name ??
-      supplier.a_name ??
-      supplier.title ??
-      supplierId,
-  ).trim();
+    attachment: period.attachment
+      ? { ...period.attachment, periodId: period.id }
+      : null,
+  })),
+});
 
-  if (!supplierId) return null;
+const getPeriodStatus = (period) => {
+  if (!period) return "لا توجد فترة";
 
-  return {
-    supplierId,
-    supplierName: supplierName || supplierId,
-  };
-};
+  const today = TODAY;
+  const startDate = String(period.startDate || "").slice(0, 10);
+  const endDate = period.endDate
+    ? String(period.endDate).slice(0, 10)
+    : null;
 
-const getProductSuppliers = (product) => {
-  const suppliers =
-    product?.suppliers ??
-    product?.selectedSuppliers ??
-    product?.selected_suppliers ??
-    [];
+  if (startDate && today < startDate) return "قادمة";
+  if (endDate && today > endDate) return "منتهية";
 
-  if (!Array.isArray(suppliers)) return [];
-
-  return suppliers
-    .map(normalizeProductSupplier)
-    .filter(Boolean);
-};
-
-const getPeriodStatus = (period, today = getLocalToday()) => {
-  if (period.startDate > today) return "مستقبلية";
-
-  if (period.endDate && today > period.endDate) {
-    return "منتهية";
-  }
-
-  return "مستمرة";
+  return "نشطة";
 };
 
 const getPeriodStatusClass = (status) => {
-  switch (status) {
-    case "مستقبلية":
-      return "bg-blue-100 text-blue-700";
-    case "مستمرة":
-      return "bg-green-100 text-green-700";
-    case "منتهية":
-      return "bg-slate-100 text-slate-600";
-    default:
-      return "bg-slate-100 text-slate-600";
-  }
+  if (status === "نشطة") return "bg-green-100 text-green-700";
+  if (status === "قادمة") return "bg-blue-100 text-blue-700";
+  if (status === "منتهية") return "bg-slate-100 text-slate-600";
+
+  return "bg-red-100 text-red-700";
 };
 
 const formatDate = (value) => {
   if (!value) return "-";
 
-  const [year, month, day] = value.split("-");
+  const date = new Date(`${String(value).slice(0, 10)}T00:00:00`);
 
-  return `${day}/${month}/${year}`;
+  if (Number.isNaN(date.getTime())) return String(value);
+
+  return date.toLocaleDateString("ar-EG");
 };
 
 const formatNumber = (value) => {
-  if (value === null || value === undefined || value === "") {
-    return "-";
-  }
+  if (value === null || value === undefined || value === "") return "-";
 
-  return Number(value).toLocaleString("en-US", {
+  const number = Number(value);
+
+  if (!Number.isFinite(number)) return "-";
+
+  return number.toLocaleString("en-US", {
     maximumFractionDigits: 4,
   });
 };
 
-const getFileExtension = (fileName = "") =>
-  fileName.split(".").pop()?.toLowerCase() || "";
+const getFileExtension = (name = "") =>
+  String(name).split(".").pop()?.toLowerCase() || "";
 
-const sanitizeFileName = (value = "") =>
-  value
-    .trim()
-    .replace(/[\\/:*?"<>|]/g, "-")
-    .replace(/\s+/g, "_");
+const formatFileSize = (size) => {
+  const bytes = Number(size || 0);
 
-const createPeriodFileName = (supplierName, startDate, file) => {
-  const supplierFileName = sanitizeFileName(supplierName);
-  const extension = getFileExtension(file.name);
-
-  return `${supplierFileName}_${startDate}.${extension}`;
-};
-
-const formatFileSize = (bytes = 0) => {
-  if (bytes < 1024) return `${bytes} بايت`;
-
-  if (bytes < 1024 * 1024) {
-    return `${(bytes / 1024).toFixed(1)} KB`;
-  }
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
 
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 };
@@ -193,144 +169,71 @@ const getFileIcon = (extension) => {
   return "📎";
 };
 
-const getPreviousDate = (dateString) => {
-  const [year, month, day] = dateString.split("-").map(Number);
+const getActivePeriod = (periods, date) =>
+  (periods || []).find((period) => {
+    const startDate = String(period.startDate || "").slice(0, 10);
+    const endDate = period.endDate
+      ? String(period.endDate).slice(0, 10)
+      : null;
 
-  const date = new Date(year, month - 1, day);
-  date.setDate(date.getDate() - 1);
-
-  const y = date.getFullYear();
-  const m = String(date.getMonth() + 1).padStart(2, "0");
-  const d = String(date.getDate()).padStart(2, "0");
-
-  return `${y}-${m}-${d}`;
-};
-
-const getActivePeriod = (supplier, date) =>
-  (supplier?.periods || [])
-    .filter(
-      (period) =>
-        period.startDate <= date &&
-        (!period.endDate || period.endDate >= date),
-    )
-    .sort((a, b) => b.startDate.localeCompare(a.startDate))[0] || null;
+    return (
+      startDate &&
+      startDate <= date &&
+      (!endDate || endDate >= date)
+    );
+  });
 
 const countOverrides = (overrides = {}) =>
   Object.values(overrides).reduce(
-    (total, productOverrides) =>
-      total + Object.keys(productOverrides || {}).length,
+    (total, branches) => total + Object.keys(branches || {}).length,
     0,
   );
 
-const countProductFactors = (productFactors = {}) =>
-  Object.keys(productFactors || {}).length;
+const countProductFactors = (factors = {}) =>
+  Object.values(factors).filter(
+    (value) => value !== null && value !== undefined && value !== "",
+  ).length;
 
-const getProductType = (product) => {
-  const type = String(product?.type ?? "").trim().toLowerCase();
+const getProductType = (product) =>
+  String(product?.type || "white").toLowerCase();
 
-  if (
-    type === "baladi" ||
-    type.includes("balady") ||
-    type.includes("بلدي")
-  ) {
-    return "baladi";
-  }
+const getProductTypeLabel = (type) =>
+  String(type).toLowerCase() === "baladi" ? "بلدي" : "أبيض";
 
-  return "white";
+const getPeriodProductType = (period, product) => {
+  const key = getStableProductKey(product);
+
+  return period?.productTypes?.[key] || getProductType(product);
 };
 
-const getProductTypeLabel = (product) =>
-  getProductType(product) === "baladi" ? "بلدي" : "أبيض";
-
-const getPeriodProductType = (period, product) =>
-  period?.productTypes?.[product.key] || product.type || "white";
-
-const getProductTypeText = (type) =>
-  type === "baladi" ? "بلدي" : "أبيض";
+const getProductTypeText = getProductTypeLabel;
 
 /* -------------------------------------------------------------------------- */
-/* Initial Data                                                               */
+/* Small Components                                                           */
 /* -------------------------------------------------------------------------- */
 
-const loadInitialPageData = () => {
-  try {
-    const saved = getSupplierFactorsData();
-
-    let suppliers = Array.isArray(saved?.suppliers)
-      ? saved.suppliers
-      : [];
-
-    /*
-     * تصفير بيانات الموردين التجريبية القديمة مرة واحدة فقط.
-     * لا يتم حذف البورصة أو بيانات التصنيع أو هوامش الربح.
-     * كما نحتفظ ببيانات stockPrices الموجودة.
-     */
-    if (localStorage.getItem(STORAGE_VERSION_KEY) !== STORAGE_VERSION) {
-      suppliers = [];
-
-      saveSupplierFactorsData({
-        suppliers: [],
-        stockPrices: Array.isArray(saved?.stockPrices)
-          ? saved.stockPrices
-          : [],
-      });
-
-      localStorage.setItem(STORAGE_VERSION_KEY, STORAGE_VERSION);
-    }
-
-    return {
-      suppliers,
-      stockPrices: Array.isArray(saved?.stockPrices)
-        ? saved.stockPrices
-        : [],
-    };
-  } catch (error) {
-    console.error("Failed to initialize supplier factors:", error);
-
-    return {
-      suppliers: [],
-      stockPrices: [],
-    };
-  }
-};
-
-const createAttachmentData = (file, supplierName, startDate) => ({
-  file,
-  originalName: file.name,
-  fileName: createPeriodFileName(supplierName, startDate, file),
-  size: file.size,
-  type: file.type,
-  extension: getFileExtension(file.name),
-});
-
-/* -------------------------------------------------------------------------- */
-/* Components                                                                 */
-/* -------------------------------------------------------------------------- */
-
-function StatCard({ title, value, description, icon, color = "blue" }) {
-  const colors = {
+function StatCard({ title, value, description, icon, color = "orange" }) {
+  const colorClasses = {
     orange: "bg-orange-50 text-orange-600",
     blue: "bg-blue-50 text-blue-600",
-    green: "bg-green-50 text-green-600",
     purple: "bg-purple-50 text-purple-600",
+    green: "bg-green-50 text-green-600",
   };
 
   return (
-    <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition hover:-translate-y-0.5 hover:shadow-md">
-      <div className="flex items-center justify-between gap-3">
+    <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+      <div className="flex items-start justify-between gap-3">
         <div>
-          <p className="text-sm font-medium text-slate-500">{title}</p>
-          <p className="mt-2 text-3xl font-bold text-slate-800">
-            {value}
+          <p className="text-sm font-semibold text-slate-500">{title}</p>
+          <p className="mt-2 text-2xl font-bold text-slate-800">
+            {formatNumber(value)}
           </p>
-          <p className="mt-1 text-xs text-slate-400">
-            {description}
-          </p>
+          <p className="mt-1 text-xs text-slate-400">{description}</p>
         </div>
 
         <div
-          className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-xl text-xl ${
-            colors[color] || colors.blue
+          className={`flex h-11 w-11 items-center justify-center rounded-xl text-xl ${
+            colorClasses[color] || colorClasses.orange
           }`}
         >
           {icon}
@@ -356,25 +259,26 @@ function SectionTitle({ title, description, children }) {
 }
 
 /* -------------------------------------------------------------------------- */
-/* Supplier Factors Page                                                      */
+/* Main Component                                                             */
 /* -------------------------------------------------------------------------- */
 
-export default function SupplierFactors() {
+function SupplierFactors() {
   const navigate = useNavigate();
 
-  const [initialData] = useState(loadInitialPageData);
+  /* ------------------------------------------------------------------------ */
+  /* State                                                                    */
+  /* ------------------------------------------------------------------------ */
 
   const [selectedDate, setSelectedDate] = useState(TODAY);
-  const [suppliers, setSuppliers] = useState(initialData.suppliers);
-  const [stockPrices, setStockPrices] = useState(initialData.stockPrices);
-
-  const [dailyExchangeData, setDailyExchangeData] = useState(
-    getDailyExchangeData,
-  );
-
+  const [suppliers, setSuppliers] = useState([]);
   const [branches, setBranches] = useState([]);
+
+  const [dataLoading, setDataLoading] = useState(true);
   const [branchesLoading, setBranchesLoading] = useState(true);
   const [branchesError, setBranchesError] = useState("");
+  const [pageError, setPageError] = useState("");
+
+  const [notice, setNotice] = useState(null);
 
   const [search, setSearch] = useState("");
   const [searchedSupplier, setSearchedSupplier] = useState("");
@@ -387,244 +291,168 @@ export default function SupplierFactors() {
   const [newPeriod, setNewPeriod] = useState({
     supplierId: "",
     startDate: TODAY,
+    additionalAmount: "0",
   });
 
   const [selectedPeriodFile, setSelectedPeriodFile] = useState(null);
+  const [periodSubmitting, setPeriodSubmitting] = useState(false);
 
   const [configurationTarget, setConfigurationTarget] = useState(null);
   const [productFactorInputs, setProductFactorInputs] = useState({});
+  const [configurationSaving, setConfigurationSaving] = useState(false);
 
   const [historySupplier, setHistorySupplier] = useState("");
   const [searchedHistorySupplier, setSearchedHistorySupplier] = useState("");
 
   const [stockSearchDate, setStockSearchDate] = useState(TODAY);
   const [stockSearch, setStockSearch] = useState("");
+  const [costRegisterRows, setCostRegisterRows] = useState([]);
+  const [costRegisterLoading, setCostRegisterLoading] = useState(false);
+  const [costRegisterError, setCostRegisterError] = useState("");
 
   const [editingCell, setEditingCell] = useState(null);
   const [editingValue, setEditingValue] = useState("");
+  const [savingCell, setSavingCell] = useState(false);
 
   const inputClass =
-    "w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm outline-none transition placeholder:text-slate-400 focus:border-orange-400 focus:ring-4 focus:ring-orange-100";
+    "w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm outline-none transition focus:border-orange-400 focus:ring-2 focus:ring-orange-100";
 
   const actionButtonClass =
-    "inline-flex items-center justify-center gap-2 rounded-xl px-5 py-3 text-sm font-semibold transition active:scale-[0.98]";
+    "rounded-lg px-4 py-2.5 text-sm font-semibold transition";
+
+  const showNotice = (message, type = "error") => {
+    setNotice({ message, type });
+  };
+
+  const clearNotice = () => setNotice(null);
 
   /* ------------------------------------------------------------------------ */
-  /* Load Branches                                                            */
+  /* API Loading                                                              */
   /* ------------------------------------------------------------------------ */
 
-  useEffect(() => {
-    let active = true;
+  const loadSupplierFactors = async () => {
+    setDataLoading(true);
+    setPageError("");
 
-    const loadBranches = async () => {
-      setBranchesLoading(true);
-      setBranchesError("");
+    try {
+      const response = await sendHttpReq("supplier-factors/");
 
-      try {
-        const response = await sendHttpReq("supplier-factors/branches");
-
-        if (!active) return;
-
-        if (!response?.success || !Array.isArray(response.branches)) {
-          throw new Error(
-            response?.message || "استجابة الفروع غير صحيحة",
-          );
-        }
-
-        setBranches(response.branches);
-      } catch (error) {
-        console.error("Failed to load supplier factor branches:", error);
-
-        if (active) {
-          setBranches([]);
-          setBranchesError(
-            error.message || "تعذر تحميل الفروع من قاعدة البيانات",
-          );
-        }
-      } finally {
-        if (active) setBranchesLoading(false);
+      if (!response?.success) {
+        throw new Error(
+          response?.message || "تعذر تحميل بيانات معاملات الموردين",
+        );
       }
-    };
 
-    loadBranches();
+      setSuppliers(
+        (response.suppliers || []).map(normalizeProductSupplier),
+      );
+    } catch (error) {
+      setPageError(error.message || "حدث خطأ أثناء تحميل البيانات");
+      setSuppliers([]);
+    } finally {
+      setDataLoading(false);
+    }
+  };
 
-    return () => {
-      active = false;
-    };
-  }, []);
+  const loadBranches = async () => {
+    setBranchesLoading(true);
+    setBranchesError("");
 
-  /* ------------------------------------------------------------------------ */
-  /* Refresh Daily Exchange Data                                              */
-  /* ------------------------------------------------------------------------ */
+    try {
+      const response = await sendHttpReq("supplier-factors/branches");
 
-  useEffect(() => {
-    const refresh = () => {
-      setDailyExchangeData(getDailyExchangeData());
-    };
+      if (!response?.success) {
+        throw new Error(response?.message || "تعذر تحميل الفروع");
+      }
 
-    window.addEventListener("focus", refresh);
+      setBranches(response.branches || []);
+    } catch (error) {
+      setBranchesError(error.message || "حدث خطأ أثناء تحميل الفروع");
+      setBranches([]);
+    } finally {
+      setBranchesLoading(false);
+    }
+  };
 
-    return () => {
-      window.removeEventListener("focus", refresh);
-    };
-  }, []);
+  const loadCostRegister = async () => {
+    if (!stockSearchDate) {
+      setCostRegisterRows([]);
+      return;
+    }
 
-  /* ------------------------------------------------------------------------ */
-  /* Derive Suppliers and Products from Daily Exchange                        */
-  /* ------------------------------------------------------------------------ */
+    setCostRegisterLoading(true);
+    setCostRegisterError("");
 
-  const sourceSuppliers = useMemo(() => {
-    const supplierMap = new Map();
-
-    const exchanges = Array.isArray(dailyExchangeData?.exchanges)
-      ? dailyExchangeData.exchanges
-      : [];
-
-    exchanges.forEach((exchange) => {
-      (exchange.products || []).forEach((product) => {
-        const productKey = getStableProductKey(product);
-
-        getProductSuppliers(product).forEach((supplier) => {
-          const supplierId = normalizeId(supplier.supplierId);
-
-          if (!supplierId) return;
-
-          if (!supplierMap.has(supplierId)) {
-            supplierMap.set(supplierId, {
-              id: supplierId,
-              name: supplier.supplierName,
-              products: new Map(),
-            });
-          }
-
-          const supplierEntry = supplierMap.get(supplierId);
-
-          if (
-            !supplierEntry.name ||
-            supplierEntry.name === supplierId
-          ) {
-            supplierEntry.name = supplier.supplierName;
-          }
-
-          const existingProduct = supplierEntry.products.get(productKey);
-
-          if (!existingProduct) {
-            supplierEntry.products.set(productKey, {
-              key: productKey,
-              id: productKey,
-              barcode: String(product?.barcode ?? ""),
-              itemean: String(product?.itemean ?? ""),
-              name: String(product?.name ?? product?.a_name ?? "بدون اسم"),
-              unitName: String(
-                product?.unitName ??
-                  product?.unit_name ??
-                  product?.unitLabel ??
-                  product?.unit_label ??
-                  "",
-              ),
-              type: getProductType(product),
-            });
-          }
-        });
+    try {
+      const params = new URLSearchParams({
+        date: stockSearchDate,
+        search: stockSearch.trim(),
       });
-    });
 
-    return Array.from(supplierMap.values())
-      .map((supplier) => ({
-        ...supplier,
-        products: Array.from(supplier.products.values()).sort((a, b) =>
-          a.name.localeCompare(b.name, "ar"),
-        ),
-      }))
-      .sort((a, b) => a.name.localeCompare(b.name, "ar"));
-  }, [dailyExchangeData]);
-
-  /* ------------------------------------------------------------------------ */
-  /* Synchronize Source Suppliers with Saved Factors                          */
-  /* ------------------------------------------------------------------------ */
-
-  useEffect(() => {
-    setSuppliers((previous) => {
-      const previousMap = new Map(
-        previous.map((supplier) => [normalizeId(supplier.id), supplier]),
+      const response = await sendHttpReq(
+        `supplier-factors/cost-register?${params.toString()}`,
       );
 
-      return sourceSuppliers.map((sourceSupplier) => {
-        const existing = previousMap.get(
-          normalizeId(sourceSupplier.id),
-        );
+      if (!response?.success) {
+        throw new Error(response?.message || "تعذر تحميل سجل التكلفة");
+      }
 
-        if (existing) {
-          return {
-            ...existing,
-            id: sourceSupplier.id,
-            name: sourceSupplier.name,
-            periods: Array.isArray(existing.periods)
-              ? existing.periods
-              : [],
-          };
-        }
+      setCostRegisterRows(
+        (response.rows || []).map((row) => ({
+          id: `${row.supplierId}:${row.productId}`,
 
-        return {
-          id: sourceSupplier.id,
-          name: sourceSupplier.name,
-          periods: [],
-        };
-      });
-    });
-  }, [sourceSuppliers]);
+          supplier: {
+            id: row.supplierId,
+            name: row.supplierName,
+          },
 
-  /* ------------------------------------------------------------------------ */
-  /* Automatic Persistence                                                    */
-  /* ------------------------------------------------------------------------ */
+          product: {
+            id: row.productId,
+            name: row.productName,
+            itemean: row.itemean,
+            barcode: row.barcode,
+            unitName: row.unitName,
+          },
+
+          productType: row.type,
+          exchangeDate: row.exchangeDate,
+          marketPrice: row.marketPrice,
+          additionalAmount: Number(row.additionalAmount ?? 0),
+          priceSource: row.priceSource,
+          highestFactor: row.highestFactor,
+          cost: row.cost,
+        })),
+      );
+    } catch (error) {
+      setCostRegisterRows([]);
+      setCostRegisterError(
+        error.message || "حدث خطأ أثناء تحميل سجل التكلفة",
+      );
+    } finally {
+      setCostRegisterLoading(false);
+    }
+  };
 
   useEffect(() => {
-    const saved = saveSupplierFactorsData({
-      suppliers,
-      stockPrices,
-    });
+    loadSupplierFactors();
+    loadBranches();
+  }, []);
 
-    if (!saved) {
-      console.error("تعذر حفظ بيانات معاملات الموردين.");
-    }
-  }, [suppliers, stockPrices]);
+  useEffect(() => {
+    if (!showStockRegister) return;
+
+    const timeout = setTimeout(() => {
+      loadCostRegister();
+    }, 300);
+
+    return () => clearTimeout(timeout);
+  }, [showStockRegister, stockSearchDate, stockSearch]);
 
   /* ------------------------------------------------------------------------ */
-  /* Combined Supplier Data                                                   */
+  /* Derived Data                                                             */
   /* ------------------------------------------------------------------------ */
 
-  const supplierGroups = useMemo(() => {
-    const query = normalizeText(searchedSupplier);
-
-    if (!showAllSuppliers && !query) return [];
-
-    return suppliers
-      .map((supplier) => {
-        const source = sourceSuppliers.find(
-          (item) => normalizeId(item.id) === normalizeId(supplier.id),
-        );
-
-        return {
-          ...supplier,
-          products: source?.products || [],
-          period: getActivePeriod(supplier, selectedDate),
-        };
-      })
-      .filter((supplier) => {
-        if (showAllSuppliers) return true;
-
-        return (
-          normalizeText(supplier.id).includes(query) ||
-          normalizeText(supplier.name).includes(query)
-        );
-      });
-  }, [
-    suppliers,
-    sourceSuppliers,
-    searchedSupplier,
-    showAllSuppliers,
-    selectedDate,
-  ]);
+  const sourceSuppliers = suppliers;
 
   const allPeriods = useMemo(
     () =>
@@ -633,10 +461,34 @@ export default function SupplierFactors() {
           ...period,
           supplierId: supplier.id,
           supplierName: supplier.name,
+          attachment: period.attachment
+            ? { ...period.attachment, periodId: period.id }
+            : null,
         })),
       ),
     [suppliers],
   );
+
+  const supplierGroups = useMemo(() => {
+    let result = suppliers.map((supplier) => ({
+      ...supplier,
+      period: getActivePeriod(supplier.periods, selectedDate),
+    }));
+
+    if (searchedSupplier.trim()) {
+      const query = normalizeText(searchedSupplier);
+
+      result = result.filter(
+        (supplier) =>
+          normalizeText(supplier.name).includes(query) ||
+          normalizeId(supplier.id).includes(query),
+      );
+    } else if (!showAllSuppliers) {
+      result = [];
+    }
+
+    return result;
+  }, [suppliers, selectedDate, searchedSupplier, showAllSuppliers]);
 
   const filteredHistory = useMemo(() => {
     const query = normalizeText(searchedHistorySupplier);
@@ -646,246 +498,74 @@ export default function SupplierFactors() {
     return allPeriods
       .filter(
         (period) =>
-          normalizeText(period.supplierId).includes(query) ||
-          normalizeText(period.supplierName).includes(query),
+          normalizeText(period.supplierName).includes(query) ||
+          normalizeId(period.supplierId).includes(query),
       )
-      .sort((a, b) => b.startDate.localeCompare(a.startDate));
+      .sort((a, b) =>
+        String(b.startDate).localeCompare(String(a.startDate)),
+      );
   }, [allPeriods, searchedHistorySupplier]);
+
+  const totalProducts = useMemo(
+    () =>
+      suppliers.reduce(
+        (total, supplier) => total + supplier.products.length,
+        0,
+      ),
+    [suppliers],
+  );
+
+  const totalPeriods = allPeriods.length;
+
+  const totalConfiguredProducts = allPeriods.reduce(
+    (total, period) =>
+      total + countProductFactors(period.productFactors),
+    0,
+  );
+
+  const totalOverrides = allPeriods.reduce(
+    (total, period) => total + countOverrides(period.overrides),
+    0,
+  );
 
   /* ------------------------------------------------------------------------ */
   /* Product Helpers                                                          */
   /* ------------------------------------------------------------------------ */
 
-  const getSupplierProducts = (supplierId) =>
-    sourceSuppliers.find(
-      (supplier) => normalizeId(supplier.id) === normalizeId(supplierId),
-    )?.products || [];
-
-  const getProductByKey = (supplierId, productKey) =>
-    getSupplierProducts(supplierId).find(
-      (product) => product.key === productKey,
+  const getSupplierProducts = (supplierId) => {
+    const supplier = suppliers.find(
+      (item) => normalizeId(item.id) === normalizeId(supplierId),
     );
 
-  const getProductPrice = (product, date, supplierId, selectedType = null) => {
-    if (!product) return null;
-
-    const exchange = getExchangeByDate(
-      dailyExchangeData.exchanges,
-      date,
-    );
-
-    if (!exchange) return null;
-
-    const type = selectedType || product.type || "white";
-
-    const price = getSupplierExchangePrice({
-      exchange,
-      supplierId,
-      type,
-    });
-
-    if (price === null || price === undefined) return null;
-
-    const adjustedPrice =
-      exchange.supplierPrices?.[supplierId]?.[type];
-
-    const hasSupplierPrice =
-      adjustedPrice !== undefined &&
-      adjustedPrice !== null &&
-      adjustedPrice !== "" &&
-      Number.isFinite(Number(adjustedPrice)) &&
-      Number(adjustedPrice) > 0;
-
-    return {
-      price,
-      date: exchange.date,
-      source: hasSupplierPrice
-        ? "بورصة معدلة للمورد"
-        : "سعر البورصة العام",
-    };
+    return supplier?.products || [];
   };
 
-  const getFactor = (period, productKey, branchId = null) => {
-    if (!period) return null;
+  const getFactor = (period, product, branch = null) => {
+    if (!period || !product) return "";
 
-    const productFactor = period.productFactors?.[productKey];
+    const key = getStableProductKey(product);
 
-    if (
-      productFactor === undefined ||
-      productFactor === null ||
-      productFactor === ""
-    ) {
-      return null;
-    }
-
-    if (branchId !== null) {
-      const branchFactor =
-        period.overrides?.[productKey]?.[String(branchId)];
+    if (branch) {
+      const branchFactor = period.overrides?.[key]?.[String(branch.id)];
 
       if (
-        branchFactor !== undefined &&
         branchFactor !== null &&
+        branchFactor !== undefined &&
         branchFactor !== ""
       ) {
         return branchFactor;
       }
     }
 
-    return productFactor;
+    return period.productFactors?.[key] ?? "";
   };
 
   /* ------------------------------------------------------------------------ */
-  /* Cost Register                                                             */
-  /* ------------------------------------------------------------------------ */
-
-  const costRegisterRows = useMemo(() => {
-    const targetDate = stockSearchDate || selectedDate;
-
-    const exchange = getExchangeByDate(
-      dailyExchangeData.exchanges,
-      targetDate,
-    );
-
-    if (!exchange) return [];
-
-    const query = normalizeText(stockSearch);
-    const rows = [];
-
-    suppliers.forEach((supplier) => {
-      const period = getActivePeriod(supplier, targetDate);
-
-      if (!period) return;
-
-      const products = getSupplierProducts(supplier.id);
-
-      products.forEach((product) => {
-        const productType = getPeriodProductType(period, product);
-
-        const baseFactor = Number(
-          period.productFactors?.[product.key],
-        );
-
-        const branchFactors = Object.values(
-          period.overrides?.[product.key] || {},
-        )
-          .map(Number)
-          .filter(
-            (value) =>
-              Number.isFinite(value) && value > 0,
-          );
-
-        const validFactors = [
-          baseFactor,
-          ...branchFactors,
-        ].filter(
-          (value) =>
-            Number.isFinite(value) && value > 0,
-        );
-
-        const highestFactor = validFactors.length
-          ? Math.max(...validFactors)
-          : null;
-
-        const priceInfo = getSupplierExchangePrice({
-          exchange,
-          supplierId: supplier.id,
-          type: productType,
-        });
-
-        const adjustedPrice =
-          exchange.supplierPrices?.[supplier.id]?.[productType];
-
-        const hasSupplierPrice =
-          adjustedPrice !== undefined &&
-          adjustedPrice !== null &&
-          adjustedPrice !== "" &&
-          Number.isFinite(Number(adjustedPrice)) &&
-          Number(adjustedPrice) > 0;
-
-        const cost =
-          priceInfo !== null &&
-          priceInfo !== undefined &&
-          highestFactor !== null
-            ? Number(priceInfo) * highestFactor
-            : null;
-
-        const row = {
-          id: `${supplier.id}-${product.key}`,
-          supplier,
-          product,
-          productType,
-          exchangeDate: exchange.date,
-          marketPrice: priceInfo,
-          priceSource: hasSupplierPrice
-            ? "بورصة معدلة للمورد"
-            : "سعر البورصة العام",
-          highestFactor,
-          cost,
-        };
-
-        const searchable = normalizeText(
-          `${supplier.id} ${supplier.name} ${product.barcode} ${product.itemean} ${product.name}`,
-        );
-
-        if (!query || searchable.includes(query)) {
-          rows.push(row);
-        }
-      });
-    });
-
-    return rows.sort((a, b) =>
-      a.supplier.name.localeCompare(b.supplier.name, "ar"),
-    );
-  }, [
-    dailyExchangeData,
-    suppliers,
-    sourceSuppliers,
-    stockSearchDate,
-    selectedDate,
-    stockSearch,
-  ]);
-
-  /* ------------------------------------------------------------------------ */
-  /* Statistics                                                               */
-  /* ------------------------------------------------------------------------ */
-
-  const totalProducts = sourceSuppliers.reduce(
-    (total, supplier) => total + supplier.products.length,
-    0,
-  );
-
-  const totalConfiguredProducts = suppliers.reduce(
-    (total, supplier) =>
-      total +
-      (supplier.periods || []).reduce(
-        (periodTotal, period) =>
-          periodTotal +
-          countProductFactors(period.productFactors),
-        0,
-      ),
-    0,
-  );
-
-  const totalOverrides = suppliers.reduce(
-    (total, supplier) =>
-      total +
-      (supplier.periods || []).reduce(
-        (periodTotal, period) =>
-          periodTotal + countOverrides(period.overrides),
-        0,
-      ),
-    0,
-  );
-
-  const totalPeriods = allPeriods.length;
-
-  /* ------------------------------------------------------------------------ */
-  /* Search                                                                    */
+  /* Search                                                                   */
   /* ------------------------------------------------------------------------ */
 
   const handleSupplierSearch = (event) => {
     event.preventDefault();
-
     setSearchedSupplier(search.trim());
     setShowAllSuppliers(false);
   };
@@ -901,7 +581,7 @@ export default function SupplierFactors() {
   /* ------------------------------------------------------------------------ */
 
   const handlePeriodFileChange = (event) => {
-    const file = event.target.files?.[0] || null;
+    const file = event.target.files?.[0];
 
     if (!file) {
       setSelectedPeriodFile(null);
@@ -911,31 +591,20 @@ export default function SupplierFactors() {
     const extension = getFileExtension(file.name);
 
     if (!ALLOWED_FILE_EXTENSIONS.includes(extension)) {
-      alert(
-        "نوع الملف غير مسموح. يُسمح بالصور JPG وJPEG وPNG وWEBP وملفات PDF وExcel فقط.",
-      );
-
+      showNotice("نوع الملف غير مسموح");
       event.target.value = "";
       setSelectedPeriodFile(null);
       return;
     }
 
     if (file.size > MAX_ATTACHMENT_SIZE) {
-      alert("حجم الملف أكبر من الحد المسموح به (20 MB).");
-
+      showNotice("حجم الملف أكبر من الحد المسموح (20 MB)");
       event.target.value = "";
       setSelectedPeriodFile(null);
       return;
     }
 
-    if (file.size === 0) {
-      alert("الملف المحدد فارغ، يرجى اختيار ملف آخر.");
-
-      event.target.value = "";
-      setSelectedPeriodFile(null);
-      return;
-    }
-
+    clearNotice();
     setSelectedPeriodFile(file);
   };
 
@@ -943,200 +612,192 @@ export default function SupplierFactors() {
     setSelectedPeriodFile(null);
 
     const input = document.getElementById("period-attachment");
-
     if (input) input.value = "";
   };
 
-  const downloadPeriodAttachment = (attachment) => {
-    if (!attachment?.file) {
-      alert(
-        "بيانات المرفق محفوظة، لكن محتوى الملف نفسه غير متاح بعد إعادة فتح الصفحة. يلزم استخدام IndexedDB لحفظ الملفات بشكل دائم.",
-      );
+  const downloadPeriodAttachment = async (attachment) => {
+    const periodId = attachment?.periodId;
+
+    if (!periodId) {
+      showNotice("تعذر تحديد الفترة الخاصة بالمرفق");
       return;
     }
 
-    const url = URL.createObjectURL(attachment.file);
-    const link = document.createElement("a");
+    try {
+      const response = await fetch(
+        `${API_URL}/supplier-factors/attachments/${periodId}`,
+        {
+          method: "GET",
+          credentials: "include",
+        },
+      );
 
-    link.href = url;
-    link.download =
-      attachment.fileName ||
-      attachment.originalName ||
-      "attachment";
+      if (!response.ok) {
+        let message = "تعذر تحميل المرفق";
 
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
+        try {
+          const result = await response.json();
+          message = result.message || message;
+        } catch {
+          // قد تكون الاستجابة ملفًا أو نصًا.
+        }
 
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+        throw new Error(message);
+      }
+
+      const blob = await response.blob();
+      const objectUrl = window.URL.createObjectURL(blob);
+      const link = document.createElement("a");
+
+      const disposition = response.headers.get("Content-Disposition") || "";
+      const encodedName = disposition.match(/filename\\*=UTF-8''([^;]+)/i);
+
+      let fileName = attachment.originalName || "attachment";
+
+      if (encodedName?.[1]) {
+        try {
+          fileName = decodeURIComponent(encodedName[1]);
+        } catch {
+          // الاحتفاظ باسم الملف الأصلي.
+        }
+      }
+
+      link.href = objectUrl;
+      link.download = fileName;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+
+      window.URL.revokeObjectURL(objectUrl);
+    } catch (error) {
+      showNotice(error.message || "حدث خطأ أثناء تحميل المرفق");
+    }
   };
 
   /* ------------------------------------------------------------------------ */
-  /* Add New Period                                                           */
+  /* Create Period                                                            */
   /* ------------------------------------------------------------------------ */
 
-  const handleAddPeriod = (event) => {
+  const handleAddPeriod = async (event) => {
     event.preventDefault();
+    clearNotice();
 
-    const supplierId = normalizeId(newPeriod.supplierId);
-    const startDate = newPeriod.startDate;
-    const file = selectedPeriodFile;
-
-    if (!supplierId || !startDate) {
-      alert("يرجى تحديد المورد وتاريخ بداية الفترة الجديدة");
+    if (!newPeriod.supplierId) {
+      showNotice("اختر المورد أولاً");
       return;
     }
 
-    if (!file) {
-      alert("يجب إرفاق ملف للفترة الجديدة");
+    if (!newPeriod.startDate) {
+      showNotice("اختر تاريخ بداية الفترة");
       return;
     }
 
-    const extension = getFileExtension(file.name);
+    const additionalAmount =
+      newPeriod.additionalAmount === ""
+        ? 0
+        : Number(newPeriod.additionalAmount);
 
-    if (!ALLOWED_FILE_EXTENSIONS.includes(extension)) {
-      alert("نوع الملف غير مسموح");
+    if (!Number.isFinite(additionalAmount) || additionalAmount < 0) {
+      showNotice("المبلغ الإضافي يجب أن يكون رقمًا صحيحًا ولا يقل عن صفر");
       return;
     }
 
-    if (file.size > MAX_ATTACHMENT_SIZE || file.size === 0) {
-      alert("حجم الملف غير مقبول. الحد الأقصى 20 MB.");
+    if (!selectedPeriodFile) {
+      showNotice("يجب إرفاق ملف الفترة");
       return;
     }
 
-    const supplier = suppliers.find(
-      (item) => normalizeId(item.id) === supplierId,
-    );
+    const formData = new FormData();
 
-    if (!supplier) {
-      alert("المورد غير موجود في بيانات البورصة اليومية");
-      return;
-    }
+    formData.append("supplierId", newPeriod.supplierId);
+    formData.append("startDate", newPeriod.startDate);
+    formData.append("additionalAmount", String(additionalAmount));
+    formData.append("file", selectedPeriodFile);
 
-    const supplierProducts = getSupplierProducts(supplierId);
+    setPeriodSubmitting(true);
 
-    if (!supplierProducts.length) {
-      alert("لا توجد منتجات مرتبطة بهذا المورد في البورصة اليومية");
-      return;
-    }
-
-    const latestPeriod = [...(supplier.periods || [])].sort(
-      (a, b) => b.startDate.localeCompare(a.startDate),
-    )[0];
-
-    if (latestPeriod && startDate <= latestPeriod.startDate) {
-      alert(
-        "تاريخ بداية الفترة الجديدة يجب أن يكون بعد بداية آخر فترة",
+    try {
+      const response = await sendHttpReq(
+        "supplier-factors/periods",
+        "POST",
+        formData,
       );
-      return;
+
+      if (!response?.success || !response.period?.id) {
+        throw new Error(response?.message || "تعذر إنشاء الفترة");
+      }
+
+      await loadSupplierFactors();
+
+      setConfigurationTarget({
+        supplierId: normalizeId(response.period.supplierId),
+        periodId: response.period.id,
+        startDate: response.period.startDate,
+      });
+
+      setProductFactorInputs({});
+      setSelectedDate(response.period.startDate);
+      setSearchedSupplier("");
+      setSearch("");
+      setShowAllSuppliers(true);
+      setShowPeriodForm(false);
+      setSelectedPeriodFile(null);
+
+      setNewPeriod({
+        supplierId: "",
+        startDate: TODAY,
+        additionalAmount: "0",
+      });
+
+      showNotice(response.message || "تم إنشاء الفترة بنجاح", "success");
+    } catch (error) {
+      showNotice(error.message || "حدث خطأ أثناء إنشاء الفترة");
+    } finally {
+      setPeriodSubmitting(false);
     }
+  };
 
-    const newPeriodId = `period-${supplierId}-${Date.now()}`;
-    const previousEndDate = getPreviousDate(startDate);
+  /* ------------------------------------------------------------------------ */
+  /* Configuration                                                           */
+  /* ------------------------------------------------------------------------ */
 
-    const previousProductFactors = cloneObject(
-      latestPeriod?.productFactors || {},
-    );
+  const configurationSupplier = suppliers.find(
+    (supplier) =>
+      normalizeId(supplier.id) ===
+      normalizeId(configurationTarget?.supplierId),
+  );
 
-    const previousProductTypes = cloneObject(
-      latestPeriod?.productTypes || {},
-    );
+  const configurationPeriod = configurationSupplier?.periods?.find(
+    (period) =>
+      String(period.id) === String(configurationTarget?.periodId),
+  );
 
-    const attachment = createAttachmentData(
-      file,
-      supplier.name,
-      startDate,
-    );
+  const configurationProducts = configurationSupplier?.products || [];
 
-    const productsSnapshot = supplierProducts.map((product) => ({
-      ...product,
-    }));
-
-    setSuppliers((previous) =>
-      previous.map((item) => {
-        if (normalizeId(item.id) !== supplierId) return item;
-
-        const updatedPeriods = (item.periods || []).map((period) => {
-          if (period.id !== latestPeriod?.id) return period;
-
-          return {
-            ...period,
-            endDate: previousEndDate,
-          };
-        });
-
-        return {
-          ...item,
-          periods: [
-            ...updatedPeriods,
-            {
-              id: newPeriodId,
-              startDate,
-              endDate: null,
-              productFactors: previousProductFactors,
-              productTypes: previousProductTypes,
-              overrides: {},
-              attachment,
-              productsSnapshot,
-            },
-          ],
-        };
-      }),
-    );
+  useEffect(() => {
+    if (!configurationTarget || !configurationPeriod) return;
 
     const initialInputs = {};
 
-    supplierProducts.forEach((product) => {
-      const previousValue = previousProductFactors[product.key];
-
-      initialInputs[product.key] =
-        previousValue !== undefined && previousValue !== null
-          ? String(previousValue)
-          : "";
-    });
-
-    setConfigurationTarget({
-      supplierId,
-      periodId: newPeriodId,
-      startDate,
+    configurationProducts.forEach((product) => {
+      const key = getStableProductKey(product);
+      initialInputs[key] =
+        configurationPeriod.productFactors?.[key] ?? "";
     });
 
     setProductFactorInputs(initialInputs);
+  }, [
+    configurationTarget?.periodId,
+    configurationPeriod?.id,
+    configurationSupplier?.id,
+  ]);
 
-    setSelectedDate(startDate);
-
-    setNewPeriod({
-      supplierId: "",
-      startDate,
-    });
-
-    setSelectedPeriodFile(null);
-    setShowPeriodForm(false);
-  };
-
-  /* ------------------------------------------------------------------------ */
-  /* Configure Period                                                         */
-  /* ------------------------------------------------------------------------ */
-
-  const configurationSupplier = configurationTarget
-    ? suppliers.find(
-        (supplier) =>
-          normalizeId(supplier.id) ===
-          normalizeId(configurationTarget.supplierId),
-      )
-    : null;
-
-  const configurationPeriod = configurationTarget
-    ? configurationSupplier?.periods?.find(
-        (period) => period.id === configurationTarget.periodId,
-      )
-    : null;
-
-  const configurationProducts = configurationTarget
-    ? getSupplierProducts(configurationTarget.supplierId)
-    : [];
-
-  const updateProductType = (supplierId, periodId, productKey, type) => {
+  const updateProductType = (
+    supplierId,
+    periodId,
+    productKey,
+    newType,
+  ) => {
     setSuppliers((previous) =>
       previous.map((supplier) => {
         if (normalizeId(supplier.id) !== normalizeId(supplierId)) {
@@ -1145,14 +806,14 @@ export default function SupplierFactors() {
 
         return {
           ...supplier,
-          periods: (supplier.periods || []).map((period) => {
-            if (period.id !== periodId) return period;
+          periods: supplier.periods.map((period) => {
+            if (String(period.id) !== String(periodId)) return period;
 
             return {
               ...period,
               productTypes: {
-                ...(period.productTypes || {}),
-                [productKey]: type,
+                ...period.productTypes,
+                [productKey]: newType,
               },
             };
           }),
@@ -1161,96 +822,85 @@ export default function SupplierFactors() {
     );
   };
 
-  const handleSaveProductFactors = (event) => {
+  const handleSaveProductFactors = async (event) => {
     event.preventDefault();
 
-    if (!configurationTarget) return;
+    if (!configurationTarget || !configurationProducts.length) return;
 
-    const invalidProduct = configurationProducts.find((product) => {
-      const rawValue = productFactorInputs[product.key];
-      const value = Number(rawValue);
+    const products = [];
 
-      return (
-        rawValue === undefined ||
-        !String(rawValue).trim() ||
-        !Number.isFinite(value) ||
-        value <= 0
-      );
-    });
+    for (const product of configurationProducts) {
+      const key = getStableProductKey(product);
+      const factor = Number(productFactorInputs[key]);
+      const productId = Number(product.id ?? product.productId);
 
-    if (invalidProduct) {
-      alert(
-        `يرجى إدخال معامل صحيح للمنتج: ${invalidProduct.name}`,
-      );
-      return;
+      if (
+        !Number.isInteger(productId) ||
+        productId <= 0 ||
+        !Number.isFinite(factor) ||
+        factor <= 0
+      ) {
+        showNotice(`أدخل معاملًا صحيحًا للمنتج: ${product.name}`);
+        return;
+      }
+
+      const type = getPeriodProductType(
+        configurationPeriod,
+        product,
+      ).toUpperCase();
+
+      products.push({
+        productId,
+        factor,
+        type,
+      });
     }
 
-    const nextProductFactors = {};
+    setConfigurationSaving(true);
 
-    configurationProducts.forEach((product) => {
-      nextProductFactors[product.key] = Number(
-        productFactorInputs[product.key],
+    try {
+      const response = await sendHttpReq(
+        `supplier-factors/periods/${configurationTarget.periodId}/products`,
+        "PUT",
+        { products },
       );
-    });
 
-    setSuppliers((previous) =>
-      previous.map((supplier) => {
-        if (
-          normalizeId(supplier.id) !==
-          normalizeId(configurationTarget.supplierId)
-        ) {
-          return supplier;
-        }
+      if (!response?.success) {
+        throw new Error(response?.message || "تعذر حفظ معاملات المنتجات");
+      }
 
-        return {
-          ...supplier,
-          periods: (supplier.periods || []).map((period) =>
-            period.id === configurationTarget.periodId
-              ? {
-                  ...period,
-                  productFactors: {
-                    ...period.productFactors,
-                    ...nextProductFactors,
-                  },
-                  productsSnapshot: configurationProducts,
-                }
-              : period,
-          ),
-        };
-      }),
-    );
+      await loadSupplierFactors();
 
-    setConfigurationTarget(null);
-    setProductFactorInputs({});
+      setConfigurationTarget(null);
+      setProductFactorInputs({});
 
-    alert("تم حفظ معاملات المنتجات بنجاح");
+      showNotice(
+        response.message || "تم حفظ معاملات المنتجات بنجاح",
+        "success",
+      );
+    } catch (error) {
+      showNotice(error.message || "حدث خطأ أثناء حفظ المعاملات");
+    } finally {
+      setConfigurationSaving(false);
+    }
   };
 
   /* ------------------------------------------------------------------------ */
-  /* Edit Factor                                                              */
+  /* Edit Product / Branch Factor                                             */
   /* ------------------------------------------------------------------------ */
 
-  const startEditing = (
-    supplierId,
-    periodId,
-    productKey,
-    branchId,
-    currentValue,
-    type,
-  ) => {
+  const startEditing = (supplier, period, product, branch = null) => {
+    const key = getStableProductKey(product);
+
     setEditingCell({
-      supplierId,
-      periodId,
-      productKey,
-      branchId,
-      type,
+      supplierId: supplier.id,
+      periodId: period.id,
+      productId: Number(product.id ?? product.productId),
+      productKey: key,
+      branchId: branch ? branch.id : null,
     });
 
-    setEditingValue(
-      currentValue === null || currentValue === undefined
-        ? ""
-        : String(currentValue),
-    );
+    setEditingValue(String(getFactor(period, product, branch) ?? ""));
   };
 
   const cancelEditing = () => {
@@ -1258,132 +908,83 @@ export default function SupplierFactors() {
     setEditingValue("");
   };
 
-  const saveCell = () => {
-    if (!editingCell) return;
+  const saveCell = async (supplier, period, product, branch = null) => {
+    const factor = Number(editingValue);
+    const productId = Number(product.id ?? product.productId);
 
-    const value = Number(editingValue);
-
-    if (
-      !editingValue.trim() ||
-      !Number.isFinite(value) ||
-      value <= 0
-    ) {
-      alert("يجب إدخال معامل صحيح أكبر من صفر");
+    if (!Number.isFinite(factor) || factor <= 0) {
+      showNotice("أدخل معاملًا صحيحًا أكبر من صفر");
       return;
     }
 
-    const {
-      supplierId,
-      periodId,
-      productKey,
-      branchId,
-      type,
-    } = editingCell;
+    if (!period?.id || !productId) {
+      showNotice("بيانات الفترة أو المنتج غير صحيحة");
+      return;
+    }
 
-    setSuppliers((previous) =>
-      previous.map((supplier) => {
-        if (
-          normalizeId(supplier.id) !== normalizeId(supplierId)
-        ) {
-          return supplier;
-        }
+    setSavingCell(true);
 
-        return {
-          ...supplier,
-          periods: (supplier.periods || []).map((period) => {
-            if (period.id !== periodId) return period;
+    try {
+      let response;
 
-            if (type === "product") {
-              return {
-                ...period,
-                productFactors: {
-                  ...period.productFactors,
-                  [productKey]: value,
-                },
-              };
-            }
+      if (branch) {
+        response = await sendHttpReq(
+          `supplier-factors/periods/${period.id}/products/${productId}/branches/${branch.id}`,
+          "PUT",
+          { factor },
+        );
+      } else {
+        response = await sendHttpReq(
+          `supplier-factors/periods/${period.id}/products/${productId}/factor`,
+          "PUT",
+          { factor },
+        );
+      }
 
-            const nextOverrides = cloneObject(period.overrides);
+      if (!response?.success) {
+        throw new Error(response?.message || "تعذر حفظ المعامل");
+      }
 
-            const productOverrides = {
-              ...(nextOverrides[productKey] || {}),
-            };
+      await loadSupplierFactors();
+      cancelEditing();
 
-            const productFactor =
-              period.productFactors?.[productKey];
-
-            if (value === Number(productFactor)) {
-              delete productOverrides[String(branchId)];
-            } else {
-              productOverrides[String(branchId)] = value;
-            }
-
-            if (Object.keys(productOverrides).length) {
-              nextOverrides[productKey] = productOverrides;
-            } else {
-              delete nextOverrides[productKey];
-            }
-
-            return {
-              ...period,
-              overrides: nextOverrides,
-            };
-          }),
-        };
-      }),
-    );
-
-    cancelEditing();
+      showNotice(response.message || "تم حفظ المعامل بنجاح", "success");
+    } catch (error) {
+      showNotice(error.message || "حدث خطأ أثناء حفظ المعامل");
+    } finally {
+      setSavingCell(false);
+    }
   };
 
-  /* ------------------------------------------------------------------------ */
-  /* Reset Branch Factor                                                      */
-  /* ------------------------------------------------------------------------ */
+  const resetBranch = async (supplier, period, product, branch) => {
+    const productId = Number(product.id ?? product.productId);
 
-  const resetBranch = (
-    supplierId,
-    periodId,
-    productKey,
-    branchId,
-  ) => {
-    setSuppliers((previous) =>
-      previous.map((supplier) => {
-        if (
-          normalizeId(supplier.id) !== normalizeId(supplierId)
-        ) {
-          return supplier;
-        }
+    if (
+      !window.confirm(
+        `هل تريد إعادة معامل فرع ${branch.name} إلى المعامل الأساسي؟`,
+      )
+    ) {
+      return;
+    }
 
-        return {
-          ...supplier,
-          periods: (supplier.periods || []).map((period) => {
-            if (period.id !== periodId) return period;
+    try {
+      const response = await sendHttpReq(
+        `supplier-factors/periods/${period.id}/products/${productId}/branches/${branch.id}`,
+        "DELETE",
+      );
 
-            const nextOverrides = cloneObject(period.overrides);
+      if (!response?.success) {
+        throw new Error(response?.message || "تعذر إعادة معامل الفرع");
+      }
 
-            if (nextOverrides[productKey]) {
-              delete nextOverrides[productKey][String(branchId)];
+      await loadSupplierFactors();
+      cancelEditing();
 
-              if (
-                !Object.keys(nextOverrides[productKey]).length
-              ) {
-                delete nextOverrides[productKey];
-              }
-            }
-
-            return {
-              ...period,
-              overrides: nextOverrides,
-            };
-          }),
-        };
-      }),
-    );
+      showNotice(response.message || "تمت إعادة معامل الفرع", "success");
+    } catch (error) {
+      showNotice(error.message || "حدث خطأ أثناء إعادة معامل الفرع");
+    }
   };
-
-  /* ------------------------------------------------------------------------ */
-  /* Factor Editor                                                            */
-  /* ------------------------------------------------------------------------ */
 
   const renderFactorEditor = (
     supplier,
@@ -1392,142 +993,103 @@ export default function SupplierFactors() {
     branch = null,
   ) => {
     if (!period) {
-      return (
-        <span className="text-xs font-semibold text-red-500">
-          لا توجد فترة
-        </span>
-      );
+      return <span className="text-slate-300">-</span>;
     }
 
-    const type = branch ? "branch" : "product";
-    const productFactor =
-      period.productFactors?.[product.key];
-
-    if (
-      productFactor === undefined ||
-      productFactor === null ||
-      productFactor === ""
-    ) {
-      return (
-        <span className="text-xs font-semibold text-red-500">
-          غير محدد
-        </span>
-      );
-    }
-
-    const branchOverride = branch
-      ? period.overrides?.[product.key]?.[String(branch.id)]
-      : undefined;
-
-    const isOverridden =
-      branchOverride !== undefined &&
-      branchOverride !== null &&
-      branchOverride !== "";
+    const productKey = getStableProductKey(product);
 
     const isEditing =
-      normalizeId(editingCell?.supplierId) ===
-        normalizeId(supplier.id) &&
-      editingCell?.periodId === period.id &&
-      editingCell?.productKey === product.key &&
-      editingCell?.type === type &&
-      (type === "product" ||
-        normalizeId(editingCell?.branchId) ===
-          normalizeId(branch.id));
+      editingCell &&
+      String(editingCell.supplierId) === String(supplier.id) &&
+      String(editingCell.periodId) === String(period.id) &&
+      String(editingCell.productKey) === String(productKey) &&
+      String(editingCell.branchId ?? "") === String(branch?.id ?? "");
 
-    const currentValue = branch
-      ? isOverridden
-        ? branchOverride
-        : productFactor
-      : productFactor;
+    const value = getFactor(period, product, branch);
+
+    const hasOverride =
+      branch &&
+      period.overrides?.[productKey]?.[String(branch.id)] !== undefined;
 
     if (isEditing) {
       return (
-        <div className="flex min-w-24 flex-col gap-2">
+        <div className="flex min-w-32 flex-col items-center gap-2">
           <input
             type="number"
             min="0.0001"
             step="0.0001"
-            value={editingValue}
-            onChange={(event) =>
-              setEditingValue(event.target.value)
-            }
-            onKeyDown={(event) => {
-              if (event.key === "Enter") saveCell();
-              if (event.key === "Escape") cancelEditing();
-            }}
-            className="w-full rounded-lg border border-orange-400 bg-white p-2 text-center font-bold outline-none focus:ring-2 focus:ring-orange-100"
             autoFocus
+            value={editingValue}
+            onChange={(event) => setEditingValue(event.target.value)}
+            className="w-28 rounded-lg border border-orange-300 px-2 py-1.5 text-center outline-none focus:ring-2 focus:ring-orange-100"
           />
 
-          <div className="flex justify-center gap-2">
+          <div className="flex items-center gap-1">
             <button
               type="button"
-              onClick={saveCell}
-              className="rounded-md bg-green-100 px-2 py-1 text-xs font-bold text-green-700 hover:bg-green-200"
+              disabled={savingCell}
+              onClick={() => saveCell(supplier, period, product, branch)}
+              className="rounded-md bg-green-600 px-2 py-1 text-[10px] font-bold text-white hover:bg-green-700 disabled:opacity-50"
             >
               حفظ
             </button>
 
             <button
               type="button"
+              disabled={savingCell}
               onClick={cancelEditing}
-              className="rounded-md bg-red-100 px-2 py-1 text-xs text-red-700 hover:bg-red-200"
+              className="rounded-md bg-slate-200 px-2 py-1 text-[10px] font-bold text-slate-700 hover:bg-slate-300"
             >
               إلغاء
             </button>
+
+            {branch && hasOverride && (
+              <button
+                type="button"
+                disabled={savingCell}
+                onClick={() =>
+                  resetBranch(supplier, period, product, branch)
+                }
+                className="rounded-md bg-red-50 px-2 py-1 text-[10px] font-bold text-red-600 hover:bg-red-100"
+              >
+                إعادة
+              </button>
+            )}
           </div>
         </div>
       );
     }
 
-    return (
-      <div className="flex min-w-20 flex-col items-center gap-1">
+    if (value === "" || value === null || value === undefined) {
+      return (
         <button
           type="button"
-          onClick={() =>
-            startEditing(
-              supplier.id,
-              period.id,
-              product.key,
-              branch?.id ?? null,
-              currentValue,
-              type,
-            )
-          }
-          className={`rounded-lg px-3 py-2 font-bold transition hover:underline ${
-            type === "product"
-              ? "text-blue-700 hover:bg-blue-100"
-              : isOverridden
-                ? "text-orange-700 hover:bg-orange-100"
-                : "text-green-700 hover:bg-green-100"
-          }`}
-          title={
-            type === "product"
-              ? "تعديل معامل المنتج الافتراضي لجميع الفروع"
-              : `تعديل معامل ${branch.name} لهذا المنتج`
-          }
+          onClick={() => startEditing(supplier, period, product, branch)}
+          className="rounded-lg border border-dashed border-slate-300 px-3 py-2 text-xs text-slate-400 transition hover:border-orange-400 hover:text-orange-600"
         >
-          {formatNumber(currentValue)}
+          + إضافة
         </button>
+      );
+    }
 
-        {branch && isOverridden && (
-          <button
-            type="button"
-            onClick={() =>
-              resetBranch(
-                supplier.id,
-                period.id,
-                product.key,
-                branch.id,
-              )
-            }
-            className="rounded-full bg-orange-100 px-2 py-0.5 text-[10px] font-semibold text-orange-700 transition hover:bg-orange-200"
-            title="إعادة معامل الفرع إلى معامل المنتج الافتراضي"
-          >
-            ↺ افتراضي
-          </button>
+    return (
+      <button
+        type="button"
+        onClick={() => startEditing(supplier, period, product, branch)}
+        title="اضغط لتعديل المعامل"
+        className={`min-w-16 rounded-lg px-3 py-2 font-bold transition hover:ring-2 hover:ring-orange-200 ${
+          branch
+            ? hasOverride
+              ? "bg-orange-50 text-orange-700"
+              : "bg-slate-50 text-slate-600"
+            : "bg-blue-50 text-blue-700"
+        }`}
+      >
+        {formatNumber(value)}
+        {branch && hasOverride && (
+          <span className="mr-1 text-[9px]">●</span>
         )}
-      </div>
+      </button>
     );
   };
 
@@ -1555,6 +1117,7 @@ export default function SupplierFactors() {
                 >
                   الرئيسية
                 </button>
+
                 <span>/</span>
                 <span>معاملات الموردين</span>
               </div>
@@ -1584,6 +1147,7 @@ export default function SupplierFactors() {
                   setShowPeriodForm((value) => !value);
                   setShowHistory(false);
                   setShowStockRegister(false);
+                  clearNotice();
                 }}
                 className={`${actionButtonClass} bg-orange-600 text-white shadow-sm hover:bg-orange-700`}
               >
@@ -1592,12 +1156,50 @@ export default function SupplierFactors() {
             </div>
           </div>
 
+          {/* Inline Notice */}
+          {notice && (
+            <div
+              role="status"
+              className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border p-4 text-sm ${
+                notice.type === "success"
+                  ? "border-green-200 bg-green-50 text-green-800"
+                  : "border-red-200 bg-red-50 text-red-700"
+              }`}
+            >
+              <span>{notice.message}</span>
+
+              <button
+                type="button"
+                onClick={clearNotice}
+                className="rounded-lg px-2 py-1 font-bold hover:bg-black/5"
+                aria-label="إغلاق الرسالة"
+              >
+                ✕
+              </button>
+            </div>
+          )}
+
+          {/* Page Error */}
+          {pageError && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
+              <span>{pageError}</span>
+
+              <button
+                type="button"
+                onClick={loadSupplierFactors}
+                className="font-bold underline"
+              >
+                إعادة المحاولة
+              </button>
+            </div>
+          )}
+
           {/* Statistics */}
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-5">
             <StatCard
               title="الموردون"
               value={sourceSuppliers.length}
-              description="الموردون المستخدمون في البورصة"
+              description="الموردون المرتبطون بمنتجات النظام"
               icon="🏢"
               color="orange"
             />
@@ -1642,6 +1244,7 @@ export default function SupplierFactors() {
                 <h3 className="font-bold text-slate-800">
                   الفروع المرتبطة بالنظام
                 </h3>
+
                 <p className="mt-1 text-xs text-slate-500">
                   يتم تحميل الفروع مباشرة من جدول sys_branch.
                 </p>
@@ -1676,13 +1279,14 @@ export default function SupplierFactors() {
             <section className="rounded-2xl border border-orange-200 bg-white p-5 shadow-sm">
               <SectionTitle
                 title="إضافة فترة معاملات جديدة"
-                description="اختر المورد وتاريخ بداية الفترة وارفق ملف المعاملات."
+                description="اختر المورد وتاريخ بداية الفترة والمبلغ الإضافي وارفق ملف المعاملات."
               >
                 <button
                   type="button"
                   onClick={() => {
                     setShowPeriodForm(false);
                     setSelectedPeriodFile(null);
+                    clearNotice();
                   }}
                   className="rounded-lg px-3 py-2 text-sm text-slate-500 hover:bg-slate-100"
                 >
@@ -1692,8 +1296,8 @@ export default function SupplierFactors() {
 
               {sourceSuppliers.length === 0 ? (
                 <div className="rounded-xl bg-amber-50 p-4 text-sm text-amber-800">
-                  لا يوجد موردون مستخدمون في صفحة البورصة اليومية.
-                  أضف الموردين إلى المنتجات في البورصة أولًا.
+                  لا يوجد موردون لديهم منتجات مرتبطة في النظام.
+                  اربط المنتجات بالموردين أولًا.
                 </div>
               ) : (
                 <form
@@ -1719,10 +1323,7 @@ export default function SupplierFactors() {
                       <option value="">اختر المورد</option>
 
                       {sourceSuppliers.map((supplier) => (
-                        <option
-                          key={supplier.id}
-                          value={supplier.id}
-                        >
+                        <option key={supplier.id} value={supplier.id}>
                           {supplier.name} — {supplier.id}
                         </option>
                       ))}
@@ -1748,7 +1349,33 @@ export default function SupplierFactors() {
                     />
                   </div>
 
-                  <div className="md:col-span-2">
+                  <div>
+                    <label className="mb-2 block text-sm font-semibold text-slate-700">
+                      المبلغ الإضافي للمورد
+                    </label>
+
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.0001"
+                      value={newPeriod.additionalAmount}
+                      onChange={(event) =>
+                        setNewPeriod((previous) => ({
+                          ...previous,
+                          additionalAmount: event.target.value,
+                        }))
+                      }
+                      placeholder="0"
+                      className={inputClass}
+                    />
+
+                    <p className="mt-1 text-xs text-slate-400">
+                      يُضاف إلى سعر البورصة قبل تطبيق المعامل. اتركه صفرًا
+                      إذا لم يوجد مبلغ إضافي.
+                    </p>
+                  </div>
+
+                  <div>
                     <label className="mb-2 block text-sm font-semibold text-slate-700">
                       ملف الفترة
                     </label>
@@ -1762,8 +1389,7 @@ export default function SupplierFactors() {
                     />
 
                     <p className="mt-1 text-xs text-slate-400">
-                      JPG, PNG, WEBP, PDF, XLS, XLSX — الحد الأقصى
-                      20 MB
+                      JPG, PNG, WEBP, PDF, XLS, XLSX — الحد الأقصى 20 MB
                     </p>
 
                     {selectedPeriodFile && (
@@ -1790,9 +1416,12 @@ export default function SupplierFactors() {
                   <div className="flex flex-wrap gap-2 md:col-span-2 xl:col-span-4">
                     <button
                       type="submit"
-                      className={`${actionButtonClass} bg-orange-600 text-white hover:bg-orange-700`}
+                      disabled={periodSubmitting}
+                      className={`${actionButtonClass} bg-orange-600 text-white hover:bg-orange-700 disabled:cursor-not-allowed disabled:opacity-60`}
                     >
-                      إنشاء الفترة وإدخال المعاملات
+                      {periodSubmitting
+                        ? "جارٍ إنشاء الفترة..."
+                        : "إنشاء الفترة وإدخال المعاملات"}
                     </button>
 
                     <button
@@ -1800,6 +1429,7 @@ export default function SupplierFactors() {
                       onClick={() => {
                         setShowPeriodForm(false);
                         setSelectedPeriodFile(null);
+                        clearNotice();
                       }}
                       className={`${actionButtonClass} border border-slate-200 bg-white text-slate-700 hover:bg-slate-50`}
                     >
@@ -1826,8 +1456,7 @@ export default function SupplierFactors() {
               <form onSubmit={handleSaveProductFactors}>
                 <div className="mb-4 rounded-xl bg-blue-50 p-3 text-sm text-blue-800">
                   أدخل معامل كل منتج وحدد نوعه. سيتم تطبيق المعامل الأساسي
-                  على جميع الفروع، ويمكنك تعديل أي فرع بشكل منفصل بعد
-                  الحفظ.
+                  على جميع الفروع، ويمكنك تعديل أي فرع بشكل منفصل بعد الحفظ.
                 </div>
 
                 {configurationProducts.length === 0 ? (
@@ -1894,9 +1523,7 @@ export default function SupplierFactors() {
                                 min="0.0001"
                                 step="0.0001"
                                 required
-                                value={
-                                  productFactorInputs[product.key] ?? ""
-                                }
+                                value={productFactorInputs[product.key] ?? ""}
                                 onChange={(event) =>
                                   setProductFactorInputs((previous) => ({
                                     ...previous,
@@ -1917,9 +1544,12 @@ export default function SupplierFactors() {
                 <div className="mt-4 flex flex-wrap gap-2">
                   <button
                     type="submit"
-                    className={`${actionButtonClass} bg-green-600 text-white hover:bg-green-700`}
+                    disabled={configurationSaving}
+                    className={`${actionButtonClass} bg-green-600 text-white hover:bg-green-700 disabled:opacity-60`}
                   >
-                    حفظ معاملات المنتجات
+                    {configurationSaving
+                      ? "جارٍ الحفظ..."
+                      : "حفظ معاملات المنتجات"}
                   </button>
 
                   <button
@@ -2007,9 +1637,7 @@ export default function SupplierFactors() {
                 <input
                   type="date"
                   value={selectedDate}
-                  onChange={(event) =>
-                    setSelectedDate(event.target.value)
-                  }
+                  onChange={(event) => setSelectedDate(event.target.value)}
                   className="rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-orange-400"
                 />
               </div>
@@ -2025,7 +1653,11 @@ export default function SupplierFactors() {
               )}
             </div>
 
-            {branchesLoading ? (
+            {dataLoading ? (
+              <div className="rounded-xl bg-blue-50 p-5 text-center text-sm text-blue-700">
+                جارٍ تحميل بيانات الموردين والمعاملات...
+              </div>
+            ) : branchesLoading ? (
               <div className="rounded-xl bg-blue-50 p-5 text-center text-sm text-blue-700">
                 جارٍ تحميل الفروع...
               </div>
@@ -2043,7 +1675,7 @@ export default function SupplierFactors() {
 
                 <p className="mt-2 text-sm text-slate-500">
                   ابحث عن مورد أو اضغط على عرض جميع الموردين.
-                  الموردون والمنتجات يتم جلبهم من صفحة البورصة اليومية.
+                  الموردون والمنتجات يتم جلبهم من قاعدة البيانات.
                 </p>
               </div>
             ) : (
@@ -2091,6 +1723,22 @@ export default function SupplierFactors() {
                       </div>
                     </div>
 
+                    {supplier.period && (
+                      <div className="flex flex-wrap items-center gap-4 border-b border-slate-200 bg-orange-50/60 px-4 py-3 text-sm">
+                        <span className="font-semibold text-slate-700">
+                          المبلغ الإضافي للمورد:
+                        </span>
+
+                        <span className="font-bold text-orange-700">
+                          {formatNumber(supplier.period.additionalAmount)} جنيه
+                        </span>
+
+                        <span className="text-xs text-slate-500">
+                          يُضاف إلى سعر البورصة قبل تطبيق معامل المورد.
+                        </span>
+                      </div>
+                    )}
+
                     <div className="overflow-x-auto">
                       <table className="w-full min-w-max border-collapse text-xs">
                         <thead>
@@ -2125,9 +1773,8 @@ export default function SupplierFactors() {
                                 className="sticky top-0 z-40 min-w-28.75 border-b border-l border-slate-200 bg-slate-100 p-3 text-center"
                                 title={branch.englishName || ""}
                               >
-                                <div className="font-bold">
-                                  {branch.name}
-                                </div>
+                                <div className="font-bold">{branch.name}</div>
+
                                 <div className="mt-1 text-[10px] text-slate-400">
                                   {branch.id}
                                 </div>
@@ -2157,9 +1804,7 @@ export default function SupplierFactors() {
                                 <td
                                   className={`${STICKY_COLUMN_CLASSES.code} border-l border-slate-200 bg-white p-3 font-mono text-slate-600`}
                                 >
-                                  {product.barcode ||
-                                    product.itemean ||
-                                    "-"}
+                                  {product.barcode || product.itemean || "-"}
                                 </td>
 
                                 <td
@@ -2241,9 +1886,10 @@ export default function SupplierFactors() {
                         <button
                           type="button"
                           onClick={() =>
-                            downloadPeriodAttachment(
-                              supplier.period.attachment,
-                            )
+                            downloadPeriodAttachment({
+                              ...supplier.period.attachment,
+                              periodId: supplier.period.id,
+                            })
                           }
                           className="text-xs font-bold text-blue-700 hover:underline"
                         >
@@ -2275,9 +1921,7 @@ export default function SupplierFactors() {
               >
                 <input
                   value={historySupplier}
-                  onChange={(event) =>
-                    setHistorySupplier(event.target.value)
-                  }
+                  onChange={(event) => setHistorySupplier(event.target.value)}
                   placeholder="ابحث باسم المورد أو معرّفه..."
                   className={`${inputClass} flex-1`}
                 />
@@ -2300,12 +1944,13 @@ export default function SupplierFactors() {
                 </p>
               ) : (
                 <div className="overflow-x-auto rounded-xl border border-slate-200">
-                  <table className="w-full min-w-212.5 text-sm">
+                  <table className="w-full min-w-250 text-sm">
                     <thead className="bg-slate-100 text-slate-700">
                       <tr>
                         <th className="p-3 text-right">المورد</th>
                         <th className="p-3 text-right">بداية الفترة</th>
                         <th className="p-3 text-right">نهاية الفترة</th>
+                        <th className="p-3 text-center">المبلغ الإضافي</th>
                         <th className="p-3 text-center">الحالة</th>
                         <th className="p-3 text-center">
                           المنتجات بمعامل
@@ -2330,6 +1975,7 @@ export default function SupplierFactors() {
                             <tr className="border-t border-slate-100">
                               <td className="p-3 font-semibold text-slate-800">
                                 {period.supplierName}
+
                                 <div className="mt-1 text-xs text-slate-400">
                                   {period.supplierId}
                                 </div>
@@ -2345,6 +1991,10 @@ export default function SupplierFactors() {
                                   : "مفتوحة"}
                               </td>
 
+                              <td className="p-3 text-center font-semibold text-orange-700">
+                                {formatNumber(period.additionalAmount)}
+                              </td>
+
                               <td className="p-3 text-center">
                                 <span
                                   className={`rounded-full px-3 py-1 text-xs font-bold ${getPeriodStatusClass(
@@ -2356,9 +2006,7 @@ export default function SupplierFactors() {
                               </td>
 
                               <td className="p-3 text-center">
-                                {countProductFactors(
-                                  period.productFactors,
-                                )}
+                                {countProductFactors(period.productFactors)}
                               </td>
 
                               <td className="p-3 text-center">
@@ -2370,9 +2018,10 @@ export default function SupplierFactors() {
                                   <button
                                     type="button"
                                     onClick={() =>
-                                      downloadPeriodAttachment(
-                                        period.attachment,
-                                      )
+                                      downloadPeriodAttachment({
+                                        ...period.attachment,
+                                        periodId: period.id,
+                                      })
                                     }
                                     className="font-semibold text-blue-700 hover:underline"
                                   >
@@ -2387,7 +2036,7 @@ export default function SupplierFactors() {
                             </tr>
 
                             <tr className="bg-slate-50">
-                              <td colSpan={7} className="p-3">
+                              <td colSpan={8} className="p-3">
                                 <details>
                                   <summary className="cursor-pointer font-semibold text-slate-600">
                                     عرض معاملات المنتجات في هذه الفترة
@@ -2418,9 +2067,7 @@ export default function SupplierFactors() {
                                             product.key || product.id;
 
                                           const productType =
-                                            period.productTypes?.[
-                                              productKey
-                                            ] ||
+                                            period.productTypes?.[productKey] ||
                                             product.type ||
                                             "white";
 
@@ -2492,7 +2139,7 @@ export default function SupplierFactors() {
             <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
               <SectionTitle
                 title="سجل تكلفة المنتجات"
-                description="حساب التكلفة باستخدام سعر البورصة ومعامل المنتج الأعلى بين المعامل الأساسي وتعديلات الفروع."
+                description="حساب التكلفة باستخدام سعر البورصة مضافًا إليه المبلغ الإضافي للمورد، ثم تطبيق أعلى معامل بين المعامل الأساسي وتعديلات الفروع."
               />
 
               <div className="mb-5 grid grid-cols-1 gap-3 md:grid-cols-3">
@@ -2518,23 +2165,29 @@ export default function SupplierFactors() {
 
                   <input
                     value={stockSearch}
-                    onChange={(event) =>
-                      setStockSearch(event.target.value)
-                    }
+                    onChange={(event) => setStockSearch(event.target.value)}
                     placeholder="اسم المورد أو المنتج أو الباركود..."
                     className={inputClass}
                   />
                 </div>
               </div>
 
-              {costRegisterRows.length === 0 ? (
+              {costRegisterLoading ? (
+                <div className="rounded-xl bg-blue-50 p-6 text-center text-sm text-blue-700">
+                  جارٍ تحميل سجل التكلفة...
+                </div>
+              ) : costRegisterError ? (
+                <div className="rounded-xl bg-red-50 p-6 text-center text-sm text-red-700">
+                  {costRegisterError}
+                </div>
+              ) : costRegisterRows.length === 0 ? (
                 <div className="rounded-xl bg-amber-50 p-6 text-center text-sm text-amber-800">
                   لا توجد بيانات تكلفة متاحة لهذا التاريخ. تأكد من وجود
                   بورصة وفترة معاملات نشطة.
                 </div>
               ) : (
                 <div className="overflow-x-auto rounded-xl border border-slate-200">
-                  <table className="w-full min-w-237.5 text-sm">
+                  <table className="w-full min-w-275 text-sm">
                     <thead className="bg-slate-100 text-slate-700">
                       <tr>
                         <th className="p-3 text-right">المورد</th>
@@ -2542,6 +2195,7 @@ export default function SupplierFactors() {
                         <th className="p-3 text-center">النوع</th>
                         <th className="p-3 text-center">تاريخ البورصة</th>
                         <th className="p-3 text-center">سعر البورصة</th>
+                        <th className="p-3 text-center">المبلغ الإضافي</th>
                         <th className="p-3 text-center">مصدر السعر</th>
                         <th className="p-3 text-center">أعلى معامل</th>
                         <th className="p-3 text-center">التكلفة</th>
@@ -2572,6 +2226,10 @@ export default function SupplierFactors() {
                             {formatNumber(row.marketPrice)}
                           </td>
 
+                          <td className="p-3 text-center font-semibold text-orange-700">
+                            {formatNumber(row.additionalAmount)}
+                          </td>
+
                           <td className="p-3 text-center text-xs text-slate-500">
                             {row.priceSource}
                           </td>
@@ -2594,24 +2252,15 @@ export default function SupplierFactors() {
 
           {/* Footer */}
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-5 py-4 text-xs text-slate-500">
-            <span>
-              الموردون: {sourceSuppliers.length}
-            </span>
-
-            <span>
-              المنتجات المرتبطة: {totalProducts}
-            </span>
-
-            <span>
-              الفروع: {branches.length}
-            </span>
-
-            <span>
-              إجمالي الفترات: {totalPeriods}
-            </span>
+            <span>الموردون: {sourceSuppliers.length}</span>
+            <span>المنتجات المرتبطة: {totalProducts}</span>
+            <span>الفروع: {branches.length}</span>
+            <span>إجمالي الفترات: {totalPeriods}</span>
           </div>
         </div>
       </main>
     </Fragment>
   );
 }
+
+export default SupplierFactors;

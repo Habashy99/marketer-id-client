@@ -1,23 +1,63 @@
-
-import { useEffect, useMemo, useState } from "react";
+import { useAuth } from "../../../context/authContext.jsx";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import Header from "../../header.jsx";
 import { sendHttpReq } from "../../../lib/httpHandler.jsx";
-import { useAuth } from "../../../context/authContext";
 
-import {
-  POULTRY_TYPES,
-  createExchange,
-  createProduct,
-  normalizeProduct,
-  normalizeProductType,
-  normalizeSupplier,
-} from "./data/constantsDailyExchange";
+const POULTRY_TYPES = {
+  white: {
+    label: "دواجن بيضاء",
+    value: "WHITE",
+  },
+  baladi: {
+    label: "دواجن بلدي",
+    value: "BALADI",
+  },
+};
 
-import {
-  getDailyExchangeData,
-  updateDailyExchangeData,
-} from "./data/dailyExchangeStorage";
+const normalizeProductType = (value) => {
+  const normalized = String(value ?? "").trim().toLowerCase();
+
+  return ["baladi", "بلدي"].includes(normalized)
+    ? "baladi"
+    : "white";
+};
+
+const normalizeSupplier = (supplier = {}) => ({
+  ...supplier,
+  supplierId:
+    supplier.supplierId ??
+    supplier.supplier_id ??
+    supplier.id ??
+    null,
+  supplierName:
+    supplier.supplierName ??
+    supplier.supplier_name ??
+    supplier.name ??
+    "",
+});
+
+const normalizeProduct = (product = {}) => ({
+  ...product,
+  id: product.id ?? product.productId ?? product.product_id,
+  itemean: String(
+    product.itemean ?? product.Itemean ?? product.itemEan ?? "",
+  ).trim(),
+  barcode: String(
+    product.barcode ?? product.Barcode ?? "",
+  ).trim(),
+  name:
+    product.name ??
+    product.productName ??
+    product.product_name ??
+    "",
+  type: normalizeProductType(
+    product.type ?? product.exchangeType ?? product.exchange_type,
+  ),
+  suppliers: Array.isArray(product.suppliers)
+    ? product.suppliers.map(normalizeSupplier)
+    : [],
+});
 
 /* -------------------------------------------------------------------------- */
 /* Helpers                                                                    */
@@ -64,17 +104,34 @@ const getExchangeStatus = (exchangeDate, today = getTodayDate()) => {
 };
 
 const sortExchanges = (items) =>
-  [...items].sort((a, b) =>
-    String(b.date).localeCompare(String(a.date)),
-  );
+  [...items].sort((a, b) => {
+    const dateCompare = String(b.date).localeCompare(String(a.date));
 
-const normalizeExchange = (exchange) => ({
+    if (dateCompare !== 0) return dateCompare;
+
+    return Number(b.id || 0) - Number(a.id || 0);
+  });
+
+const normalizeExchange = (exchange = {}) => ({
   ...exchange,
+  id: exchange.id,
+  date: String(exchange.date || "").slice(0, 10),
+  whitePrice: exchange.whitePrice ?? "",
+  baladiPrice: exchange.baladiPrice ?? "",
+  createdBy:
+    exchange.createdBy ??
+    exchange.created_by ??
+    exchange.createdByName ??
+    exchange.created_by_name ??
+    exchange.creatorName ??
+    exchange.creator_name ??
+    exchange.userName ??
+    exchange.user_name ??
+    null,
   products: Array.isArray(exchange.products)
     ? exchange.products.map(normalizeProduct)
     : [],
 });
-
 const getProductUnitName = (product) => {
   const value =
     product?.unitName ||
@@ -113,6 +170,18 @@ const getProductSuppliers = (product) => {
     );
 };
 
+const fetchDailyExchanges = async () => {
+  const response = await sendHttpReq("daily-exchange");
+
+  if (!response?.success || !Array.isArray(response.exchanges)) {
+    throw new Error(
+      response?.message || "تعذر تحميل بيانات البورصات.",
+    );
+  }
+
+  return sortExchanges(response.exchanges.map(normalizeExchange));
+};
+
 /* -------------------------------------------------------------------------- */
 /* Component                                                                  */
 /* -------------------------------------------------------------------------- */
@@ -120,24 +189,14 @@ const getProductSuppliers = (product) => {
 function DailyExchange() {
   const navigate = useNavigate();
   const { user } = useAuth();
-
   const today = getTodayDate();
 
-  // كود الموظف صاحب عملية إنشاء البورصة
-  const currentUserCode = user?.code
-    ? String(user.code)
-    : "غير محدد";
-
   const [date, setDate] = useState(today);
+  const [exchanges, setExchanges] = useState([]);
 
-  const [exchanges, setExchanges] = useState(() => {
-    const data = getDailyExchangeData();
-
-    return sortExchanges(
-      (Array.isArray(data.exchanges) ? data.exchanges : []).map(
-        normalizeExchange,
-      ),
-    );
+  const [priceDraft, setPriceDraft] = useState({
+    whitePrice: "",
+    baladiPrice: "",
   });
 
   const [search, setSearch] = useState("");
@@ -150,21 +209,41 @@ function DailyExchange() {
   const [lookupProduct, setLookupProduct] = useState(null);
   const [selectedSuppliers, setSelectedSuppliers] = useState([]);
 
+  const [loading, setLoading] = useState(true);
   const [loadingProduct, setLoadingProduct] = useState(false);
+  const [savingExchange, setSavingExchange] = useState(false);
+  const [savingProduct, setSavingProduct] = useState(false);
+
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
 
   /* ---------------------------------------------------------------------- */
-  /* Local Storage                                                          */
+  /* Load Exchanges                                                         */
   /* ---------------------------------------------------------------------- */
 
-  useEffect(() => {
-    const saved = updateDailyExchangeData({ exchanges });
+  const loadExchanges = useCallback(async (showLoader = false) => {
+    try {
+      if (showLoader) setLoading(true);
 
-    if (!saved) {
-      setError("تعذر حفظ البيانات في المتصفح.");
+      const data = await fetchDailyExchanges();
+
+      setExchanges(data);
+
+      return data;
+    } catch (requestError) {
+      setError(
+        requestError.message || "تعذر تحميل بيانات البورصات.",
+      );
+
+      throw requestError;
+    } finally {
+      if (showLoader) setLoading(false);
     }
-  }, [exchanges]);
+  }, []);
+
+  useEffect(() => {
+    loadExchanges(true).catch(() => {});
+  }, [loadExchanges]);
 
   /* ---------------------------------------------------------------------- */
   /* Selected Exchange                                                      */
@@ -175,8 +254,20 @@ function DailyExchange() {
     [exchanges, date],
   );
 
-  const whitePrice = currentExchange?.whitePrice ?? "";
-  const baladiPrice = currentExchange?.baladiPrice ?? "";
+  const whitePrice = priceDraft.whitePrice;
+  const baladiPrice = priceDraft.baladiPrice;
+
+  useEffect(() => {
+    setPriceDraft({
+      whitePrice: currentExchange?.whitePrice ?? "",
+      baladiPrice: currentExchange?.baladiPrice ?? "",
+    });
+  }, [
+    date,
+    currentExchange?.id,
+    currentExchange?.whitePrice,
+    currentExchange?.baladiPrice,
+  ]);
 
   const isExchangeActive =
     getExchangeStatus(date, today) === "active";
@@ -191,7 +282,6 @@ function DailyExchange() {
         item.date <= today &&
         item.whitePrice !== "" &&
         item.whitePrice !== null &&
-        item.whitePrice !== undefined &&
         Number.isFinite(Number(item.whitePrice)) &&
         Number(item.whitePrice) > 0,
     );
@@ -205,7 +295,6 @@ function DailyExchange() {
         item.date <= today &&
         item.baladiPrice !== "" &&
         item.baladiPrice !== null &&
-        item.baladiPrice !== undefined &&
         Number.isFinite(Number(item.baladiPrice)) &&
         Number(item.baladiPrice) > 0,
     );
@@ -232,114 +321,133 @@ function DailyExchange() {
   };
 
   /* ---------------------------------------------------------------------- */
-  /* All Products                                                            */
+  /* All Unique Products                                                    */
   /* ---------------------------------------------------------------------- */
 
   const allProducts = useMemo(() => {
-    return exchanges.flatMap((exchange) =>
-      (exchange.products || []).map((product) => ({
-        ...normalizeProduct(product),
-        exchangeDate: exchange.date,
-      })),
-    );
+    const productsMap = new Map();
+
+    // نرتب البورصات من الأحدث إلى الأقدم.
+    const sorted = sortExchanges(exchanges);
+
+    for (const exchange of sorted) {
+      for (const rawProduct of exchange.products || []) {
+        const product = normalizeProduct(rawProduct);
+
+        // تجاهل أي سجل لا يحتوي على معرف يمكن الاعتماد عليه.
+        const itemean = String(product.itemean || "").trim();
+        const barcode = String(product.barcode || "").trim();
+        const productId = String(product.id ?? "").trim();
+
+        const identity = itemean
+          ? `itemean:${itemean}`
+          : barcode
+            ? `barcode:${barcode}`
+            : productId
+              ? `id:${productId}`
+              : null;
+
+        if (!identity) continue;
+
+        // أول ظهور هو أحدث ظهور بسبب ترتيب البورصات تنازليًا.
+        if (!productsMap.has(identity)) {
+          productsMap.set(identity, {
+            ...product,
+            exchangeDate: exchange.date,
+            exchangeId: exchange.id,
+          });
+        }
+      }
+    }
+
+    return Array.from(productsMap.values());
   }, [exchanges]);
 
   /* ---------------------------------------------------------------------- */
-  /* Update Exchange                                                        */
+  /* Daily Prices                                                           */
   /* ---------------------------------------------------------------------- */
 
-  const updateExchange = (updater, targetDate = date) => {
-    setExchanges((previous) => {
-      const exists = previous.some(
-        (item) => item.date === targetDate,
-      );
-
-      if (!exists) {
-        const newExchange = createExchange(
-          targetDate,
-          currentUserCode,
-        );
-
-        const updated = updater({
-          ...newExchange,
-          products: [],
-        });
-
-        return sortExchanges([...previous, updated]);
-      }
-
-      return sortExchanges(
-        previous.map((item) =>
-          item.date === targetDate
-            ? updater({
-                ...item,
-                products: Array.isArray(item.products)
-                  ? item.products
-                  : [],
-              })
-            : item,
-        ),
-      );
-    });
+  const handleBasePriceChange = (type, value) => {
+    setPriceDraft((previous) => ({
+      ...previous,
+      [type === "white" ? "whitePrice" : "baladiPrice"]: value,
+    }));
 
     setError("");
     setSuccess("");
   };
 
-  /* ---------------------------------------------------------------------- */
-  /* Daily Prices                                                            */
-  /* ---------------------------------------------------------------------- */
+const saveDailyExchange = async (event) => {
+  event.preventDefault();
 
-  const handleBasePriceChange = (type, value) => {
-    updateExchange((exchange) => ({
-      ...exchange,
-      [type === "white" ? "whitePrice" : "baladiPrice"]: value,
-    }));
-  };
+  if (!date) {
+    setError("من فضلك اختر تاريخ البورصة.");
+    setSuccess("");
+    return;
+  }
 
-  const saveDailyExchange = (event) => {
-    event.preventDefault();
+  const currentWhite = Number(whitePrice);
+  const currentBaladi = Number(baladiPrice);
 
-    if (!date) {
-      setError("من فضلك اختر تاريخ البورصة.");
-      setSuccess("");
-      return;
-    }
+  if (
+    whitePrice === "" ||
+    baladiPrice === "" ||
+    !Number.isFinite(currentWhite) ||
+    !Number.isFinite(currentBaladi) ||
+    currentWhite <= 0 ||
+    currentBaladi <= 0
+  ) {
+    setError(
+      "من فضلك أدخل سعر البورصة البيضاء والبلدي بشكل صحيح.",
+    );
+    setSuccess("");
+    return;
+  }
 
-    const currentWhite = Number(whitePrice);
-    const currentBaladi = Number(baladiPrice);
+  // كود الموظف المسجل دخوله
+  const employeeCode = String(user?.code ?? "").trim();
 
-    if (
-      whitePrice === "" ||
-      baladiPrice === "" ||
-      !Number.isFinite(currentWhite) ||
-      !Number.isFinite(currentBaladi) ||
-      currentWhite <= 0 ||
-      currentBaladi <= 0
-    ) {
-      setError(
-        "من فضلك أدخل سعر البورصة البيضاء والبلدي بشكل صحيح.",
-      );
-      setSuccess("");
-      return;
-    }
+  if (!employeeCode) {
+    setError("لم يتم العثور على كود الموظف. برجاء إعادة تسجيل الدخول.");
+    setSuccess("");
+    console.error("Authenticated user data:", user);
+    return;
+  }
 
-    setExchanges((previous) => {
-      const exists = previous.some((item) => item.date === date);
+  setSavingExchange(true);
+  setError("");
+  setSuccess("");
 
-      if (exists) return previous;
+  try {
+    const response = await sendHttpReq("daily-exchange", "POST", {
+      date,
+      whitePrice: currentWhite,
+      baladiPrice: currentBaladi,
+      notes: currentExchange?.notes || null,
 
-      return sortExchanges([
-        ...previous,
-        createExchange(date, currentUserCode),
-      ]);
+      // حفظ كود الموظف مع بيانات البورصة
+      createdBy: user?.code ?? null,
     });
 
-    setError("");
+    if (!response?.success) {
+      throw new Error(
+        response?.message || "تعذر حفظ أسعار البورصة.",
+      );
+    }
+
+    await loadExchanges();
+
     setSuccess(
-      "تم حفظ أسعار البورصة بنجاح، وسيتم تطبيق أحدث الأسعار على جميع المنتجات.",
+      `تم حفظ أسعار البورصة بنجاح. كود الموظف: ${employeeCode}`,
     );
-  };
+  } catch (requestError) {
+    setError(
+      requestError.message || "حدث خطأ أثناء حفظ البورصة.",
+    );
+  } finally {
+    setSavingExchange(false);
+  }
+};
 
   /* ---------------------------------------------------------------------- */
   /* Product Lookup                                                         */
@@ -438,8 +546,8 @@ function DailyExchange() {
 
       setSuccess(
         product.suppliers.length
-          ? `تم العثور على المنتج و ${product.suppliers.length} مورد نشط.`
-          : "تم العثور على المنتج، ولكن لا يوجد موردون نشطون مرتبطون به.",
+          ? `تم العثور على المنتج و ${product.suppliers.length} مورد.`
+          : "تم العثور على المنتج، ولكن لا يوجد موردون متاحون له.",
       );
     } catch (requestError) {
       setLookupProduct(null);
@@ -495,11 +603,16 @@ function DailyExchange() {
   /* Add Product                                                            */
   /* ---------------------------------------------------------------------- */
 
-  const addProduct = (event) => {
+  const addProduct = async (event) => {
     event.preventDefault();
 
     if (!lookupProduct) {
       setError("ابحث عن المنتج بالباركود أو الاسم أولاً.");
+      return;
+    }
+
+    if (!currentExchange?.id) {
+      setError("احفظ أسعار بورصة هذا التاريخ أولاً قبل إضافة المنتجات.");
       return;
     }
 
@@ -522,81 +635,151 @@ function DailyExchange() {
       return;
     }
 
-    const product = createProduct({
-      ...lookupProduct,
-      type: normalizeProductType(form.type),
-      suppliers,
-    });
-
-    updateExchange((exchange) => ({
-      ...exchange,
-      products: [
-        ...(exchange.products || []),
-        product,
-      ],
-    }));
-
-    setForm({
-      barcode: "",
-      type: "white",
-    });
-
-    setLookupProduct(null);
-    setSelectedSuppliers([]);
-    setSearch("");
-
-    setSuccess("تمت إضافة المنتج والموردين المحددين للبورصة.");
+    setSavingProduct(true);
     setError("");
+    setSuccess("");
+
+    try {
+      const response = await sendHttpReq(
+        "daily-exchange/products",
+        "POST",
+        {
+          exchangeId: currentExchange.id,
+          product: {
+            itemean: lookupProduct.itemean,
+            barcode: lookupProduct.barcode,
+            name: lookupProduct.name,
+            unitName: getProductUnitName(lookupProduct),
+            type: normalizeProductType(form.type),
+            suppliers,
+          },
+        },
+      );
+
+      if (!response?.success) {
+        throw new Error(
+          response?.message || "تعذرت إضافة المنتج.",
+        );
+      }
+
+      await loadExchanges();
+
+      setForm({
+        barcode: "",
+        type: "white",
+      });
+
+      setLookupProduct(null);
+      setSelectedSuppliers([]);
+      setSearch("");
+
+      setSuccess(
+        response.message || "تمت إضافة المنتج وحفظه في قاعدة البيانات.",
+      );
+    } catch (requestError) {
+      setError(
+        requestError.message || "حدث خطأ أثناء إضافة المنتج.",
+      );
+    } finally {
+      setSavingProduct(false);
+    }
   };
 
   /* ---------------------------------------------------------------------- */
   /* Update Product                                                         */
   /* ---------------------------------------------------------------------- */
 
-  const updateProduct = (productId, exchangeDate, field, value) => {
-    updateExchange(
-      (exchange) => ({
-        ...exchange,
-        products: (exchange.products || []).map((product) => {
-          if (product.id !== productId) return product;
+  const updateProduct = async (
+    productId,
+    exchangeDate,
+    field,
+    value,
+  ) => {
+    if (field !== "type") return;
 
-          return {
-            ...product,
-            [field]:
-              field === "type"
-                ? normalizeProductType(value)
-                : value,
-          };
-        }),
-      }),
-      exchangeDate,
+    const exchange = exchanges.find(
+      (item) => item.date === exchangeDate,
     );
 
-    setSuccess("تم تحديث بيانات المنتج.");
+    const product = exchange?.products?.find(
+      (item) => String(item.id) === String(productId),
+    );
+
+    if (!product) {
+      setError("لم يتم العثور على المنتج المطلوب.");
+      return;
+    }
+
+    const newType = normalizeProductType(value);
+    const oldType = normalizeProductType(product.type);
+
+    if (newType === oldType) return;
+
+    setError("");
+    setSuccess("");
+
+    try {
+      const response = await sendHttpReq(
+        `daily-exchange/products/${productId}`,
+        "PUT",
+        {
+          product: {
+            type: newType,
+            suppliers: getProductSuppliers(product),
+          },
+        },
+      );
+
+      if (!response?.success) {
+        throw new Error(
+          response?.message || "تعذر تحديث بيانات المنتج.",
+        );
+      }
+
+      await loadExchanges();
+
+      setSuccess("تم تحديث نوع البورصة بنجاح.");
+    } catch (requestError) {
+      setError(
+        requestError.message || "حدث خطأ أثناء تحديث المنتج.",
+      );
+    }
   };
 
   /* ---------------------------------------------------------------------- */
   /* Delete Product                                                         */
   /* ---------------------------------------------------------------------- */
 
-  const deleteProduct = (productId, exchangeDate) => {
+  const deleteProduct = async (productId) => {
     const confirmed = window.confirm(
       "هل أنت متأكد من حذف المنتج من هذه البورصة؟",
     );
 
     if (!confirmed) return;
 
-    updateExchange(
-      (exchange) => ({
-        ...exchange,
-        products: (exchange.products || []).filter(
-          (product) => product.id !== productId,
-        ),
-      }),
-      exchangeDate,
-    );
+    setError("");
+    setSuccess("");
 
-    setSuccess("تم حذف المنتج من البورصة.");
+    try {
+      const response = await sendHttpReq(
+        `daily-exchange/products/${productId}`,
+        "DELETE",
+      );
+
+      if (!response?.success) {
+        throw new Error(
+          response?.message || "تعذر حذف المنتج.",
+        );
+      }
+
+      await loadExchanges();
+
+      setSuccess("تم حذف المنتج من البورصة بنجاح.");
+    } catch (requestError) {
+      setError(
+        requestError.message || "حدث خطأ أثناء حذف المنتج.",
+      );
+    }
   };
 
   /* ---------------------------------------------------------------------- */
@@ -758,7 +941,7 @@ function DailyExchange() {
             {
               title: "إجمالي المنتجات",
               value: stats.products,
-              description: "جميع المنتجات في كل البورصات",
+              description: "عدد المنتجات الفريدة في جميع البورصات",
               icon: "📦",
               color: "text-blue-700",
               bg: "bg-blue-50",
@@ -930,14 +1113,15 @@ function DailyExchange() {
 
             <div className="mt-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <p className="text-xs text-slate-500">
-                الأسعار تحفظ محليًا، ولا يتم تعديل أسعار المنتجات الأصلية في قاعدة البيانات.
+                يتم حفظ الأسعار في قاعدة البيانات، دون تعديل أسعار المنتجات الأصلية.
               </p>
 
               <button
                 type="submit"
-                className="rounded-xl bg-orange-600 px-8 py-3 font-bold text-white shadow-sm transition hover:bg-orange-700 active:scale-[0.98]"
+                disabled={savingExchange}
+                className="rounded-xl bg-orange-600 px-8 py-3 font-bold text-white shadow-sm transition hover:bg-orange-700 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-60"
               >
-                حفظ أسعار البورصة
+                {savingExchange ? "جاري الحفظ..." : "حفظ أسعار البورصة"}
               </button>
             </div>
           </form>
@@ -963,15 +1147,6 @@ function DailyExchange() {
               {isExchangeActive ? "البورصة مستمرة" : "البورصة منتهية"}
             </span>
           </div>
-
-          {currentExchange?.createdBy && (
-            <div className="border-t border-slate-100 px-5 py-3 text-xs text-slate-500">
-              أنشئت بواسطة:{" "}
-              <span className="font-bold text-slate-700">
-                {currentExchange.createdBy}
-              </span>
-            </div>
-          )}
         </section>
 
         {/* Messages */}
@@ -1001,7 +1176,7 @@ function DailyExchange() {
                   إضافة منتج للبورصة
                 </h2>
                 <p className="mt-1 text-xs text-slate-500">
-                  ابحث بالباركود أو اسم المنتج أو رقم الصنف لجلب المنتج والموردين النشطين من قاعدة البيانات.
+                  ابحث بالباركود أو اسم المنتج أو رقم الصنف لجلب المنتج والموردين.
                 </p>
               </div>
             </div>
@@ -1157,7 +1332,7 @@ function DailyExchange() {
                     </div>
                   ) : (
                     <div className="rounded-xl border border-orange-200 bg-orange-50 p-4 text-sm text-orange-800">
-                      هذا المنتج ليس له موردون نشطون حاليًا.
+                      هذا المنتج ليس له موردون متاحون حاليًا.
                     </div>
                   )}
 
@@ -1212,12 +1387,22 @@ function DailyExchange() {
                   <button
                     type="button"
                     onClick={addProduct}
-                    disabled={!selectedSuppliers.length}
+                    disabled={
+                      !selectedSuppliers.length ||
+                      savingProduct ||
+                      !currentExchange?.id
+                    }
                     className="rounded-xl bg-orange-600 px-8 py-3 text-sm font-bold text-white shadow-sm transition hover:bg-orange-700 disabled:cursor-not-allowed disabled:opacity-50"
                   >
-                    إضافة المنتج للبورصة
+                    {savingProduct ? "جاري الإضافة..." : "إضافة المنتج للبورصة"}
                   </button>
                 </div>
+
+                {!currentExchange?.id && (
+                  <p className="text-xs font-semibold text-orange-700">
+                    احفظ أسعار بورصة هذا التاريخ أولاً حتى تتمكن من إضافة المنتجات.
+                  </p>
+                )}
               </div>
             )}
           </div>
@@ -1232,7 +1417,7 @@ function DailyExchange() {
               </h2>
 
               <p className="mt-1 text-sm text-slate-500">
-                يعرض المنتجات من جميع البورصات، ويحسب سعر كل منتج من أحدث بورصة حسب نوعه.
+                يعرض كل منتج مرة واحدة فقط من جميع البورصات، ويحسب سعره من أحدث بورصة حسب نوعه.
               </p>
             </div>
 
@@ -1277,7 +1462,13 @@ function DailyExchange() {
               </thead>
 
               <tbody>
-                {filteredProducts.length === 0 ? (
+                {loading ? (
+                  <tr>
+                    <td colSpan={9} className="p-10 text-center text-slate-400">
+                      جاري تحميل المنتجات...
+                    </td>
+                  </tr>
+                ) : filteredProducts.length === 0 ? (
                   <tr>
                     <td colSpan={9} className="p-10 text-center text-slate-400">
                       لا توجد منتجات مسجلة حتى الآن.
@@ -1289,9 +1480,14 @@ function DailyExchange() {
                     const suppliers = getProductSuppliers(product);
                     const currentPrice = getProductCurrentPrice(product);
 
+                    const productIdentity =
+                      product.itemean ||
+                      product.barcode ||
+                      product.id;
+
                     return (
                       <tr
-                        key={`${product.exchangeDate}-${product.id}`}
+                        key={String(productIdentity)}
                         className="hover:bg-slate-50"
                       >
                         <td className="border border-slate-200 p-3 font-bold text-slate-400">
@@ -1370,9 +1566,7 @@ function DailyExchange() {
                         <td className="border border-slate-200 p-3">
                           <button
                             type="button"
-                            onClick={() =>
-                              deleteProduct(product.id, product.exchangeDate)
-                            }
+                            onClick={() => deleteProduct(product.id)}
                             className="rounded-lg bg-red-50 px-3 py-2 text-xs font-bold text-red-600 transition hover:bg-red-100"
                           >
                             حذف المنتج
@@ -1387,7 +1581,7 @@ function DailyExchange() {
           </div>
 
           <div className="border-t border-slate-100 bg-slate-50 px-5 py-4 text-xs text-slate-500">
-            إجمالي المنتجات في جميع البورصات: {allProducts.length}
+            إجمالي المنتجات الفريدة: {allProducts.length}
           </div>
         </section>
 
@@ -1432,7 +1626,7 @@ function DailyExchange() {
 
                   return (
                     <tr
-                      key={exchange.date}
+                      key={exchange.id}
                       onClick={() => selectExchangeDate(exchange.date)}
                       className={`cursor-pointer transition hover:bg-orange-50 ${
                         exchange.date === date ? "bg-orange-50" : ""
@@ -1455,7 +1649,7 @@ function DailyExchange() {
                       </td>
 
                       <td className="border border-slate-200 p-3 font-bold text-slate-700">
-                        {exchange.createdBy || "غير محدد"}
+                   {exchange.createdBy || "غير محدد"}
                       </td>
 
                       <td className="border border-slate-200 p-3">
@@ -1474,7 +1668,7 @@ function DailyExchange() {
                   );
                 })}
 
-                {exchanges.length === 0 && (
+                {!loading && exchanges.length === 0 && (
                   <tr>
                     <td colSpan={6} className="p-8 text-center text-slate-400">
                       لا توجد بورصات مسجلة حتى الآن.

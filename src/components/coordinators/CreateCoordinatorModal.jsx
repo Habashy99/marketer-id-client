@@ -471,11 +471,6 @@ export default function CreateCoordinatorModal({
             return;
         }
 
-        if (!form.company_name) {
-            setError("يرجى اختيار الشركة / المورد.");
-            return;
-        }
-
         if (!form.branch) {
             setError("يرجى اختيار الفرع.");
             return;

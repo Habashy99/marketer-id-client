@@ -1,7 +1,6 @@
 
 import { useEffect, useState } from "react";
 import SearchableSelect from "../SearchableSelect";
-
 import { API_BASE_URL } from "../../lib/apiBase.js";
 
 const INITIAL_FORM = {
@@ -17,9 +16,41 @@ const INITIAL_FORM = {
 
 const getDateValue = (value) => {
     if (!value) return "";
-
-    // Handles SQL date strings and ISO datetime strings.
     return String(value).slice(0, 10);
+};
+
+const normalizeOptionalText = (value) => {
+    if (value === undefined || value === null) {
+        return null;
+    }
+
+    const normalized = String(value).trim();
+
+    if (
+        normalized === "" ||
+        normalized.toLowerCase() === "null" ||
+        normalized.toLowerCase() === "undefined"
+    ) {
+        return null;
+    }
+
+    return normalized;
+};
+
+const normalizeOptionalId = (value) => {
+    const normalized = normalizeOptionalText(value);
+
+    if (normalized === null) {
+        return null;
+    }
+
+    const id = Number(normalized);
+
+    if (!Number.isInteger(id) || id <= 0) {
+        return undefined;
+    }
+
+    return id;
 };
 
 export default function CreateTemporaryCoordinatorModal({
@@ -49,9 +80,10 @@ export default function CreateTemporaryCoordinatorModal({
                 mother_company: String(
                     initialData.mother_company ?? ""
                 ),
-                advertising_company_id: String(
-                    initialData.advertising_company_id ?? ""
-                ),
+                advertising_company_id:
+                    initialData.advertising_company_id == null
+                        ? ""
+                        : String(initialData.advertising_company_id),
                 national_id_number:
                     initialData.national_id_number ?? "",
                 branch: String(initialData.branch ?? ""),
@@ -73,7 +105,7 @@ export default function CreateTemporaryCoordinatorModal({
     const updateField = (key, value) => {
         setForm((previous) => ({
             ...previous,
-            [key]: value,
+            [key]: value ?? "",
         }));
     };
 
@@ -157,7 +189,6 @@ export default function CreateTemporaryCoordinatorModal({
 
         updateField("national_id_number", nationalId);
 
-        // Reset previous security result when the ID changes.
         setSecurityCheck(null);
         setError("");
     }
@@ -195,7 +226,18 @@ export default function CreateTemporaryCoordinatorModal({
             return;
         }
 
-        // Verify the national ID again before saving.
+        // الشركة الإعلانية اختيارية.
+        // القيمة الفارغة تتحول إلى null، والقيمة المحددة يجب أن تكون ID صحيحًا.
+        const advertisingCompanyId = normalizeOptionalId(
+            form.advertising_company_id
+        );
+
+        if (advertisingCompanyId === undefined) {
+            setError("رقم الشركة الإعلانية غير صالح.");
+            return;
+        }
+
+        // Verify the national ID before saving.
         const securityResult = await checkNationalId(
             form.national_id_number
         );
@@ -216,20 +258,27 @@ export default function CreateTemporaryCoordinatorModal({
         }
 
         try {
-            await onSubmit({
+            const payload = {
                 ...form,
                 name: form.name.trim(),
-                mother_company: String(
+
+                // الشركة الأم اختيارية.
+                mother_company: normalizeOptionalText(
                     form.mother_company
-                ).trim(),
+                ),
+
                 national_id_number:
                     form.national_id_number.trim(),
-                branch: String(form.branch).trim(),
-                advertising_company_id: Number(
-                    form.advertising_company_id
-                ),
-                notes: form.notes.trim(),
-            });
+
+                branch: String(form.branch ?? "").trim(),
+
+                // ترسل null إذا لم يتم اختيار شركة إعلانية.
+                advertising_company_id: advertisingCompanyId,
+
+                notes: String(form.notes ?? "").trim(),
+            };
+
+            await onSubmit(payload);
 
             setForm({ ...INITIAL_FORM });
             setSecurityCheck(null);
@@ -260,6 +309,7 @@ export default function CreateTemporaryCoordinatorModal({
                 onClick={(event) => event.stopPropagation()}
                 className="my-8 max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-xl bg-white p-6 shadow-xl"
             >
+                {/* Header */}
                 <div className="mb-6 flex items-center justify-between">
                     <h2 className="text-xl font-bold text-orange-600">
                         {isEditing
@@ -296,10 +346,13 @@ export default function CreateTemporaryCoordinatorModal({
                         />
                     </div>
 
-                    {/* Mother company */}
+                    {/* Mother company - Optional */}
                     <div>
                         <label className="mb-1 block text-sm font-semibold">
                             الشركة الأم
+                            <span className="mr-1 text-xs font-normal text-gray-400">
+                                (اختياري)
+                            </span>
                         </label>
 
                         <SearchableSelect
@@ -314,10 +367,13 @@ export default function CreateTemporaryCoordinatorModal({
                         />
                     </div>
 
-                    {/* Advertising company */}
+                    {/* Advertising company - Optional */}
                     <div>
                         <label className="mb-1 block text-sm font-semibold">
                             الشركة الإعلانية
+                            <span className="mr-1 text-xs font-normal text-gray-400">
+                                (اختياري)
+                            </span>
                         </label>
 
                         <SearchableSelect
@@ -520,7 +576,6 @@ export default function CreateTemporaryCoordinatorModal({
                         disabled={
                             saving ||
                             checkingSecurity ||
-                            companies.length === 0 ||
                             isBlocked
                         }
                         className="rounded-lg bg-orange-600 px-5 py-2.5 font-semibold text-white transition hover:bg-orange-700 disabled:cursor-not-allowed disabled:opacity-50"

@@ -1,267 +1,58 @@
+
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import Header from "../../header.jsx";
+import { sendHttpReq } from "../../../lib/httpHandler";
 
-import { TODAY, CATEGORIES } from "./data/constantsSellingPrices";
+const TODAY = new Date().toISOString().slice(0, 10);
 
-import {
-  getDailyExchangeData,
-  getExchangeByDate,
-  getSupplierExchangePrice,
-  getActiveSupplierPeriod,
-  getHighestSupplierFactor,
-  getProfitMargins,
-  saveProfitMargins,
-} from "./data/dailyExchangeStorage.js";
+const CATEGORIES = [
+  "الإسكندرية",
+  "القاهرة",
+  "المنصورة",
+  "الساحل الشمالي",
+  "الغردقة",
+  "الجيزة",
+  "أسيوط",
+];
 
 /* -------------------------------------------------------------------------- */
-/* Product Helpers                                                            */
+/* API                                                                         */
 /* -------------------------------------------------------------------------- */
 
-const getStableProductKey = (product) => {
-  const itemean = String(product?.itemean ?? "").trim();
-  if (itemean) return `itemean:${itemean}`;
+const API_BASE = "/selling-prices";
 
-  const barcode = String(product?.barcode ?? "").trim();
-  if (barcode) return `barcode:${barcode}`;
+const apiRequest = async (path, method = "GET", body) => {
+  const response = await sendHttpReq(`${API_BASE}${path}`, method, body);
+  const data = response?.data ?? response;
 
-  const id = String(product?.id ?? "").trim();
-
-  if (id) {
-    return /^(itemean|barcode|legacy):/.test(id) ? id : `legacy:${id}`;
+  if (data?.success === false) {
+    throw new Error(data.message || "حدث خطأ أثناء تنفيذ الطلب.");
   }
 
-  return "";
-};
-
-const getProductIdentifiers = (product) => {
-  return [
-    product?.id,
-    product?.originalId,
-    product?.itemean,
-    product?.barcode,
-    product?.code,
-    product?.key,
-  ]
-    .filter(
-      (value) =>
-        value !== undefined && value !== null && String(value).trim() !== "",
-    )
-    .map(String);
-};
-
-const productsMatch = (first, second) => {
-  const firstIds = getProductIdentifiers(first);
-  const secondIds = new Set(getProductIdentifiers(second));
-
-  return firstIds.some((id) => secondIds.has(id));
-};
-
-const marginBelongsToProduct = (margin, product) => {
-  const marginProductId = String(margin?.productId ?? "");
-
-  return getProductIdentifiers(product).some(
-    (identifier) => identifier === marginProductId,
-  );
-};
-
-const normalizeProduct = (product) => {
-  const key = getStableProductKey(product);
-
-  if (!key) return null;
-
-  const rawType = String(product?.type ?? "")
-    .trim()
-    .toLowerCase();
-
-  const type =
-    rawType === "baladi" ||
-    rawType.includes("بلدي") ||
-    rawType.includes("balady")
-      ? "baladi"
-      : "white";
-
-  const supplierIds = [
-    ...(Array.isArray(product?.supplierIds) ? product.supplierIds : []),
-
-    ...(Array.isArray(product?.suppliers)
-      ? product.suppliers.map((supplier) =>
-          typeof supplier === "object"
-            ? (supplier.supplierId ?? supplier.id)
-            : supplier,
-        )
-      : []),
-  ]
-    .filter((id) => id !== undefined && id !== null && id !== "")
-    .map(String);
-
-  return {
-    ...product,
-    id: key,
-    key,
-    originalId: product?.id,
-    code: String(
-      product?.itemean ||
-        product?.barcode ||
-        product?.code ||
-        product?.id ||
-        "",
-    ),
-    barcode: String(product?.barcode ?? ""),
-    itemean: String(product?.itemean ?? ""),
-    name: String(product?.name || product?.a_name || "منتج بدون اسم"),
-    type,
-    supplierIds: [...new Set(supplierIds)],
-  };
-};
-
-/**
- * تجميع المنتجات الفعلية من مصادر النظام:
- * 1. كتالوج الدواجن.
- * 2. منتجات البورصة.
- * 3. لقطات المنتجات المحفوظة داخل فترات الموردين.
- *
- * يتم دمج المنتجات باستخدام itemean أو barcode لمنع التكرار.
- * لا يتم تعديل البيانات المحفوظة أو نقلها بين المصادر.
- */
-const getProductsFromSystem = (data) => {
-  const catalog = Array.isArray(data?.poultryProducts)
-    ? data.poultryProducts
-    : [];
-
-  const exchangeProducts = (
-    Array.isArray(data?.exchanges) ? data.exchanges : []
-  ).flatMap((exchange) =>
-    Array.isArray(exchange?.products) ? exchange.products : [],
-  );
-
-  const suppliers = Array.isArray(data?.supplierFactors?.suppliers)
-    ? data.supplierFactors.suppliers
-    : [];
-
-  const supplierProducts = suppliers.flatMap((supplier) => {
-    const periods = Array.isArray(supplier?.periods) ? supplier.periods : [];
-
-    return periods.flatMap((period) => {
-      const snapshots = Array.isArray(period?.productsSnapshot)
-        ? period.productsSnapshot
-        : [];
-
-      return snapshots.map((product) => ({
-        ...product,
-        supplierIds: [
-          ...(Array.isArray(product?.supplierIds) ? product.supplierIds : []),
-          supplier.id,
-        ],
-      }));
-    });
-  });
-
-  // البورصة هي المصدر الأساسي عند وجود بيانات المنتج بها.
-  const allProducts = [...catalog, ...supplierProducts, ...exchangeProducts];
-
-  const productsMap = new Map();
-
-  allProducts.forEach((rawProduct) => {
-    const product = normalizeProduct(rawProduct);
-
-    if (!product) return;
-
-    const existing = productsMap.get(product.id);
-
-    if (!existing) {
-      productsMap.set(product.id, product);
-      return;
-    }
-
-    productsMap.set(product.id, {
-      ...existing,
-      ...product,
-
-      // الاحتفاظ بمعرف المنتج الأصلي إن كان متاحًا.
-      originalId: product.originalId || existing.originalId,
-
-      // دمج الموردين دون تكرار.
-      supplierIds: [
-        ...new Set([
-          ...(existing.supplierIds || []),
-          ...(product.supplierIds || []),
-        ]),
-      ],
-    });
-  });
-
-  // ربط كل منتج بجميع الموردين الذين لديهم Snapshot مطابق.
-  productsMap.forEach((product, key) => {
-    const relatedSupplierIds = new Set(product.supplierIds || []);
-
-    suppliers.forEach((supplier) => {
-      const periods = Array.isArray(supplier?.periods) ? supplier.periods : [];
-
-      const hasProduct = periods.some((period) => {
-        const snapshots = Array.isArray(period?.productsSnapshot)
-          ? period.productsSnapshot
-          : [];
-
-        return snapshots.some((snapshot) => productsMatch(product, snapshot));
-      });
-
-      if (hasProduct && supplier?.id !== undefined) {
-        relatedSupplierIds.add(String(supplier.id));
-      }
-    });
-
-    // دعم الموردين المرتبطين مباشرة بمنتج البورصة.
-    exchangeProducts.forEach((exchangeProduct) => {
-      if (!productsMatch(product, exchangeProduct)) return;
-
-      (exchangeProduct.suppliers || []).forEach((supplier) => {
-        const supplierId =
-          typeof supplier === "object"
-            ? (supplier.supplierId ?? supplier.id)
-            : supplier;
-
-        if (
-          supplierId !== undefined &&
-          supplierId !== null &&
-          supplierId !== ""
-        ) {
-          relatedSupplierIds.add(String(supplierId));
-        }
-      });
-
-      (exchangeProduct.supplierIds || []).forEach((supplierId) => {
-        if (
-          supplierId !== undefined &&
-          supplierId !== null &&
-          supplierId !== ""
-        ) {
-          relatedSupplierIds.add(String(supplierId));
-        }
-      });
-    });
-
-    productsMap.set(key, {
-      ...product,
-      supplierIds: [...relatedSupplierIds],
-    });
-  });
-
-  return [...productsMap.values()].sort((a, b) =>
-    a.name.localeCompare(b.name, "ar"),
-  );
+  return data;
 };
 
 /* -------------------------------------------------------------------------- */
-/* General Helpers                                                            */
+/* Helpers                                                                     */
 /* -------------------------------------------------------------------------- */
+
+const toText = (value) => String(value ?? "").trim();
+
+const toNumber = (value) => {
+  if (value === null || value === undefined || value === "") return null;
+
+  const number = Number(value);
+  return Number.isFinite(number) ? number : null;
+};
 
 const formatDate = (value) => {
   if (!value) return "-";
 
-  const [year, month, day] = String(value).split("-");
+  const date = String(value).slice(0, 10);
+  const [year, month, day] = date.split("-");
 
-  return `${day}/${month}/${year}`;
+  return year && month && day ? `${day}/${month}/${year}` : date;
 };
 
 const money = (value) =>
@@ -271,19 +62,12 @@ const money = (value) =>
   });
 
 const formatPrice = (value) =>
-  Number.isFinite(value) ? Math.round(value).toLocaleString("en-US") : "-";
-
-const getActivePeriod = (periods, date) =>
-  periods
-    .filter(
-      (period) =>
-        period.startDate <= date && (!period.endDate || period.endDate >= date),
-    )
-    .sort((a, b) => b.startDate.localeCompare(a.startDate))[0] || null;
+  Number.isFinite(Number(value))
+    ? Math.round(Number(value)).toLocaleString("en-US")
+    : "-";
 
 const getPreviousDate = (date) => {
   const value = new Date(`${date}T12:00:00`);
-
   value.setDate(value.getDate() - 1);
 
   return [
@@ -295,7 +79,6 @@ const getPreviousDate = (date) => {
 
 const getNextDate = (date) => {
   const value = new Date(`${date}T12:00:00`);
-
   value.setDate(value.getDate() + 1);
 
   return [
@@ -306,8 +89,11 @@ const getNextDate = (date) => {
 };
 
 const getPeriodStatus = (period) => {
-  if (period.startDate > TODAY) return "قادمة";
-  if (period.endDate && period.endDate < TODAY) return "منتهية";
+  const startDate = toText(period?.startDate).slice(0, 10);
+  const endDate = toText(period?.endDate).slice(0, 10);
+
+  if (startDate > TODAY) return "قادمة";
+  if (endDate && endDate < TODAY) return "منتهية";
 
   return "مستمرة";
 };
@@ -315,13 +101,8 @@ const getPeriodStatus = (period) => {
 const getPeriodStatusClass = (period) => {
   const status = getPeriodStatus(period);
 
-  if (status === "قادمة") {
-    return "bg-blue-100 text-blue-700";
-  }
-
-  if (status === "منتهية") {
-    return "bg-slate-100 text-slate-600";
-  }
+  if (status === "قادمة") return "bg-blue-100 text-blue-700";
+  if (status === "منتهية") return "bg-slate-100 text-slate-600";
 
   return "bg-green-100 text-green-700";
 };
@@ -329,85 +110,248 @@ const getPeriodStatusClass = (period) => {
 const createEmptyCategoryMargins = () =>
   Object.fromEntries(CATEGORIES.map((category) => [category, ""]));
 
-const createMarginId = () =>
-  `margin-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+const getProductName = (product) =>
+  toText(product?.productName || product?.name || product?.a_name) ||
+  "منتج بدون اسم";
+
+const getProductCode = (product) =>
+  toText(
+    product?.productCode ||
+      product?.code ||
+      product?.itemean ||
+      product?.barcode ||
+      product?.productId,
+  );
+
+const getProductId = (product) => toText(product?.productId ?? product?.id);
 
 /* -------------------------------------------------------------------------- */
-/* Supplier Helpers                                                           */
+/* Product Eligibility                                                        */
 /* -------------------------------------------------------------------------- */
 
-const hasSupplierExchangeOverride = (exchange, supplierId, type) => {
-  const value = exchange?.supplierPrices?.[supplierId]?.[type];
+const isMarginEligibleProduct = (product) => {
+  if (!product) return false;
 
-  return value !== undefined && value !== null && value !== "";
+  const category = String(
+    product.productCategory ??
+      product.ProductCategory ??
+      product.category ??
+      product.Category ??
+      "",
+  )
+    .trim()
+    .toUpperCase();
+
+  if (category === "RAW_MATERIAL") return false;
+
+  if (["MANUFACTURED", "PACKED", "POULTRY"].includes(category)) {
+    return true;
+  }
+
+  return false;
 };
 
 /* -------------------------------------------------------------------------- */
-/* Component                                                                  */
+/* Normalizers                                                                 */
+/* -------------------------------------------------------------------------- */
+
+const normalizeMargin = (item) => ({
+  ...item,
+  id: item.id,
+  productId: toText(item.productId),
+  category: item.sellingCategory || item.category,
+  profitMargin: Number(item.profitMargin),
+  startDate: toText(item.startDate).slice(0, 10),
+  endDate: item.endDate ? toText(item.endDate).slice(0, 10) : null,
+});
+
+const normalizeHistoryItem = (item) => ({
+  ...normalizeMargin(item),
+  product: {
+    id: toText(item.productId),
+    name: item.productName || "منتج بدون اسم",
+    code: item.productCode || item.itemean || item.barcode || "",
+  },
+});
+
+const normalizeSupplier = (supplier) => ({
+  supplierId: supplier.supplierId,
+  supplierName: supplier.supplierName || "غير محدد",
+  supplierEnglishName: supplier.supplierEnglishName || "",
+  supplierCode: supplier.supplierEnglishName || supplier.supplierId || "-",
+  exchangePrice: toNumber(supplier.exchangePrice),
+  exchangePriceType:
+    supplier.exchangePrice !== null && supplier.exchangePrice !== undefined
+      ? "سعر المورد"
+      : "غير متاح",
+  factor: toNumber(
+    supplier.appliedFactor ?? supplier.highestFactor ?? supplier.baseFactor,
+  ),
+  cost: toNumber(supplier.cost),
+  isManufacturingCost: Boolean(supplier.isManufacturingCost),
+});
+
+const normalizeCostInfo = (product) => {
+  if (product?.highestCost === null || product?.highestCost === undefined) {
+    return null;
+  }
+
+  const suppliers = Array.isArray(product.suppliers)
+    ? product.suppliers.map(normalizeSupplier)
+    : [];
+
+  const highestSupplier =
+    product.highestSupplier ||
+    suppliers.find(
+      (supplier) => supplier.cost === Number(product.highestCost),
+    );
+
+  const exchange = product.exchange || {};
+
+  return {
+    exchangeDate: exchange.exchangeDate || null,
+    exchangePrice: toNumber(exchange.exchangePrice),
+    exchangePriceType: exchange.exchangeType || product.exchangeType || "-",
+    highestCost: Number(product.highestCost),
+    cost: Number(product.highestCost),
+    relatedSupplierCount: suppliers.filter(
+      (supplier) => !supplier.isManufacturingCost,
+    ).length,
+    supplierCosts: suppliers,
+    supplier: {
+      id: highestSupplier?.supplierId || null,
+      name: highestSupplier?.supplierName || "غير محدد",
+      code:
+        highestSupplier?.supplierEnglishName ||
+        highestSupplier?.supplierId ||
+        "-",
+    },
+    factor: toNumber(
+      highestSupplier?.appliedFactor ??
+        highestSupplier?.highestFactor ??
+        highestSupplier?.baseFactor,
+    ),
+  };
+};
+
+const mapCostProduct = (product) => {
+  const margins = product.margins || {};
+  const sellingPrices = product.sellingPrices || {};
+
+  const categoryData = CATEGORIES.map((category) => {
+    const margin = margins[category] || null;
+
+    const profitMargin =
+      margin?.profitMargin === undefined || margin?.profitMargin === null
+        ? null
+        : Number(margin.profitMargin);
+
+    const sellingPrice =
+      sellingPrices[category] === undefined || sellingPrices[category] === null
+        ? null
+        : Number(sellingPrices[category]);
+
+    const cost = toNumber(product.highestCost);
+
+    return {
+      category,
+      period: margin
+        ? {
+            id: margin.id,
+            productId: product.productId,
+            category,
+            profitMargin,
+            startDate: margin.startDate,
+            endDate: margin.endDate,
+          }
+        : null,
+      profitMargin,
+      sellingPrice,
+      profit:
+        cost !== null && sellingPrice !== null ? sellingPrice - cost : null,
+    };
+  });
+
+  return {
+    ...product,
+    id: toText(product.productId),
+    name: getProductName(product),
+    code: getProductCode(product),
+    barcode: toText(product.barcode),
+    itemean: toText(product.itemean),
+    cost: toNumber(product.highestCost),
+    costInfo: normalizeCostInfo(product),
+    categoryData,
+  };
+};
+
+/* -------------------------------------------------------------------------- */
+/* Component                                                                   */
 /* -------------------------------------------------------------------------- */
 
 function SellingPrices() {
   const navigate = useNavigate();
 
-  /* ---------------------------------------------------------------------- */
-  /* System Data                                                            */
-  /* ---------------------------------------------------------------------- */
+  const inputClass =
+    "w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-800 outline-none transition placeholder:text-slate-400 focus:border-orange-400 focus:ring-4 focus:ring-orange-100";
 
-  const [dailyData] = useState(() => getDailyExchangeData());
-
-  const products = useMemo(() => getProductsFromSystem(dailyData), [dailyData]);
-
-  const suppliers = Array.isArray(dailyData?.supplierFactors?.suppliers)
-    ? dailyData.supplierFactors.suppliers
-    : [];
-
-  const exchanges = Array.isArray(dailyData?.exchanges)
-    ? dailyData.exchanges
-    : [];
+  const buttonClass =
+    "inline-flex items-center justify-center gap-2 rounded-xl px-5 py-3 text-sm font-bold transition active:scale-[0.98]";
 
   /* ---------------------------------------------------------------------- */
-  /* Profit Margins                                                         */
+  /* Database Data                                                          */
   /* ---------------------------------------------------------------------- */
 
-  const [margins, setMargins] = useState(() => {
-    const savedMargins = getProfitMargins();
+  const [products, setProducts] = useState([]);
+  const [costProducts, setCostProducts] = useState([]);
+  const [margins, setMargins] = useState([]);
+  const [historyData, setHistoryData] = useState([]);
 
-    return Array.isArray(savedMargins) ? savedMargins : [];
+  const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+
+  const [notice, setNotice] = useState({
+    type: "",
+    message: "",
   });
 
-  useEffect(() => {
-    saveProfitMargins(margins);
-  }, [margins]);
+  const showNotice = (message, type = "error") => {
+    setNotice({ type, message });
+  };
 
-  /* ---------------------------------------------------------------------- */
-  /* Main Filters                                                           */
-  /* ---------------------------------------------------------------------- */
+  const clearNotice = () => {
+    setNotice({ type: "", message: "" });
+  };
 
   const [selectedDate, setSelectedDate] = useState(TODAY);
-  const [search, setSearch] = useState("");
-  const [selectedCategory, setSelectedCategory] = useState("");
-  const [showAllCategories, setShowAllCategories] = useState(false);
 
   /* ---------------------------------------------------------------------- */
   /* History Filters                                                        */
   /* ---------------------------------------------------------------------- */
 
-  const [showForm, setShowForm] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
-  const [editingId, setEditingId] = useState(null);
-
   const [historyCategory, setHistoryCategory] = useState("");
-
   const [showAllHistoryCategories, setShowAllHistoryCategories] =
     useState(true);
-
   const [historyStartDate, setHistoryStartDate] = useState(TODAY);
 
-  const [reviewingHistoryId, setReviewingHistoryId] = useState(null);
+  /* ---------------------------------------------------------------------- */
+  /* Main Filters                                                           */
+  /* ---------------------------------------------------------------------- */
+
+  const [search, setSearch] = useState("");
+  const [selectedCategory, setSelectedCategory] = useState("");
+  const [showAllCategories, setShowAllCategories] = useState(false);
 
   /* ---------------------------------------------------------------------- */
-  /* Form                                                                   */
+  /* Form State                                                             */
   /* ---------------------------------------------------------------------- */
+
+  const [showForm, setShowForm] = useState(false);
+  const [editingId, setEditingId] = useState(null);
+  const [reviewingHistoryId, setReviewingHistoryId] = useState(null);
+  const [reviewCostProducts, setReviewCostProducts] = useState([]);
 
   const [form, setForm] = useState({
     productId: "",
@@ -417,178 +361,156 @@ function SellingPrices() {
     categoryMargins: createEmptyCategoryMargins(),
   });
 
-  const inputClass =
-    "w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-800 outline-none transition placeholder:text-slate-400 focus:border-orange-400 focus:ring-4 focus:ring-orange-100";
-
-  const buttonClass =
-    "inline-flex items-center justify-center gap-2 rounded-xl px-5 py-3 text-sm font-bold transition active:scale-[0.98]";
-
   /* ---------------------------------------------------------------------- */
-  /* Cost Calculation                                                       */
+  /* Load Products                                                          */
   /* ---------------------------------------------------------------------- */
 
-  const getProductCost = (product, date) => {
-    if (!product) return null;
-
-    const exchange = getExchangeByDate(exchanges, date);
-
-    if (!exchange) return null;
-
-    const relatedSuppliers = suppliers.filter((supplier) =>
-      (product.supplierIds || []).some(
-        (supplierId) => String(supplierId) === String(supplier.id),
-      ),
+  const loadProducts = async (date = selectedDate) => {
+    const response = await apiRequest(
+      `/costs?date=${encodeURIComponent(date)}`,
     );
 
-    const supplierCosts = relatedSuppliers
-      .map((supplier) => {
-        const period = getActiveSupplierPeriod(supplier, date);
+    const eligibleProducts = Array.isArray(response.products)
+      ? response.products.filter(isMarginEligibleProduct)
+      : [];
 
-        const supplierPeriods = Array.isArray(supplier.periods)
-          ? supplier.periods
-          : [];
+    setProducts(eligibleProducts);
 
-        if (supplierPeriods.length > 0 && !period) {
-          return null;
-        }
-
-        // استخدام دالة التخزين الأصلية لحساب أعلى معامل
-        // للمنتج، بما يشمل معاملات الفروع.
-        const factor = getHighestSupplierFactor({
-          supplier,
-          productId: product.id,
-          date,
-        });
-
-        if (factor === null) return null;
-
-        const rawExchangePrice = getSupplierExchangePrice({
-          exchange,
-          supplierId: supplier.id,
-          type: product.type,
-        });
-
-        const exchangePrice = Number(rawExchangePrice);
-
-        if (
-          rawExchangePrice === null ||
-          rawExchangePrice === undefined ||
-          rawExchangePrice === "" ||
-          !Number.isFinite(exchangePrice) ||
-          exchangePrice <= 0
-        ) {
-          return null;
-        }
-
-        const calculatedCost = exchangePrice * factor;
-
-        const isOverridden = hasSupplierExchangeOverride(
-          exchange,
-          supplier.id,
-          product.type,
-        );
-
-        return {
-          supplierId: supplier.id,
-          supplierName: supplier.name,
-          supplierCode: supplier.code,
-          factor,
-          exchangePrice,
-          exchangePriceType: isOverridden ? "سعر معدل" : "السعر الأساسي",
-          exchangeDate: exchange.date,
-          cost: calculatedCost,
-        };
-      })
-      .filter(Boolean);
-
-    if (!supplierCosts.length) return null;
-
-    supplierCosts.sort((a, b) => b.cost - a.cost);
-
-    const highestCost = supplierCosts[0];
-
-    return {
-      exchangeDate: exchange.date,
-      exchangeType: product.type,
-      supplierCosts,
-      relatedSupplierCount: supplierCosts.length,
-      highestCost: highestCost.cost,
-
-      supplier: {
-        id: highestCost.supplierId,
-        name: highestCost.supplierName,
-        code: highestCost.supplierCode,
-      },
-
-      factor: highestCost.factor,
-      exchangePrice: highestCost.exchangePrice,
-      exchangePriceType: highestCost.exchangePriceType,
-      cost: highestCost.cost,
-    };
+    return eligibleProducts;
   };
 
   /* ---------------------------------------------------------------------- */
-  /* Current Margins                                                        */
+  /* Load Costs                                                             */
+  /* ---------------------------------------------------------------------- */
+
+  const loadCosts = async (date = selectedDate) => {
+    const response = await apiRequest(
+      `/costs?date=${encodeURIComponent(date)}`,
+    );
+
+    const eligibleProducts = Array.isArray(response.products)
+      ? response.products.filter(isMarginEligibleProduct)
+      : [];
+
+    setCostProducts(eligibleProducts);
+
+    return eligibleProducts;
+  };
+
+  /* ---------------------------------------------------------------------- */
+  /* Load Margins                                                           */
+  /* ---------------------------------------------------------------------- */
+
+  const loadMargins = async (date = selectedDate) => {
+    const response = await apiRequest(
+      `/margins?date=${encodeURIComponent(date)}`,
+    );
+
+    const loadedMargins = Array.isArray(response.margins)
+      ? response.margins.map(normalizeMargin)
+      : [];
+
+    setMargins(loadedMargins);
+
+    return loadedMargins;
+  };
+
+  /* ---------------------------------------------------------------------- */
+  /* Load History                                                           */
+  /* ---------------------------------------------------------------------- */
+
+  const loadHistory = async () => {
+    const params = new URLSearchParams();
+
+    if (historyCategory) {
+      params.set("category", historyCategory);
+    }
+
+    const response = await apiRequest(`/history?${params.toString()}`);
+
+    const loadedHistory = Array.isArray(response.history)
+      ? response.history.map(normalizeHistoryItem)
+      : [];
+
+    setHistoryData(loadedHistory);
+
+    return loadedHistory;
+  };
+
+  /* ---------------------------------------------------------------------- */
+  /* Refresh Page Data                                                      */
+  /* ---------------------------------------------------------------------- */
+
+  const refreshPageData = async (date = selectedDate) => {
+    setLoading(true);
+    setError("");
+
+    try {
+      const [costsResponse, marginsResponse] = await Promise.all([
+        apiRequest(`/costs?date=${encodeURIComponent(date)}`),
+        apiRequest(`/margins?date=${encodeURIComponent(date)}`),
+      ]);
+
+      const eligibleProducts = Array.isArray(costsResponse.products)
+        ? costsResponse.products.filter(isMarginEligibleProduct)
+        : [];
+
+      setProducts(eligibleProducts);
+      setCostProducts(eligibleProducts);
+
+      setMargins(
+        Array.isArray(marginsResponse.margins)
+          ? marginsResponse.margins.map(normalizeMargin)
+          : [],
+      );
+    } catch (requestError) {
+      console.error("[SellingPrices] Refresh error:", requestError);
+
+      setError(requestError.message || "حدث خطأ أثناء تحميل بيانات الأسعار.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  /* ---------------------------------------------------------------------- */
+  /* Initial Loading / Date Change                                          */
+  /* ---------------------------------------------------------------------- */
+
+  useEffect(() => {
+    refreshPageData(selectedDate);
+  }, [selectedDate]);
+
+  /* ---------------------------------------------------------------------- */
+  /* History Loading                                                        */
+  /* ---------------------------------------------------------------------- */
+
+  useEffect(() => {
+    if (!showHistory) return;
+
+    loadHistory().catch((requestError) => {
+      console.error("[SellingPrices] History error:", requestError);
+      setError(requestError.message || "حدث خطأ أثناء تحميل السجل التاريخي.");
+    });
+  }, [showHistory, historyCategory]);
+
+  /* ---------------------------------------------------------------------- */
+  /* Current Product List                                                   */
   /* ---------------------------------------------------------------------- */
 
   const currentRows = useMemo(() => {
     const keyword = search.trim().toLowerCase();
 
-    return products
-      .filter((product) => {
-        if (!keyword) return true;
+    return costProducts.map(mapCostProduct).filter((product) => {
+      if (!keyword) return true;
 
-        return `${product.barcode} ${product.itemean} ${product.name} ${product.code}`
-          .toLowerCase()
-          .includes(keyword);
-      })
-      .map((product) => {
-        const costInfo = getProductCost(product, selectedDate);
-
-        const productMargins = margins.filter((item) =>
-          marginBelongsToProduct(item, product),
-        );
-
-        const categoryData = CATEGORIES.map((category) => {
-          const period = getActivePeriod(
-            productMargins.filter((item) => item.category === category),
-            selectedDate,
-          );
-
-          const cost = costInfo?.cost ?? null;
-          const profitMargin = period?.profitMargin ?? null;
-
-          const profit =
-            cost !== null && profitMargin !== null
-              ? (cost * profitMargin) / 100
-              : null;
-
-          return {
-            category,
-            period,
-            profitMargin,
-            profit,
-            sellingPrice: profit !== null ? Math.round(cost + profit) : null,
-          };
-        });
-
-        return {
-          ...product,
-          costInfo,
-          cost: costInfo?.cost ?? null,
-          categoryData,
-        };
-      });
-  }, [products, margins, search, selectedDate, exchanges, suppliers]);
-
-  /* ---------------------------------------------------------------------- */
-  /* Filtered Main Table                                                    */
-  /* ---------------------------------------------------------------------- */
+      return `${product.barcode} ${product.itemean} ${product.name} ${product.code}`
+        .toLowerCase()
+        .includes(keyword);
+    });
+  }, [costProducts, search]);
 
   const filteredRows = useMemo(() => {
-    if (!selectedCategory && !showAllCategories) {
-      return [];
-    }
+    if (!selectedCategory && !showAllCategories) return [];
 
     if (showAllCategories) return currentRows;
 
@@ -641,43 +563,29 @@ function SellingPrices() {
   /* ---------------------------------------------------------------------- */
 
   const history = useMemo(() => {
-    if (!historyCategory && !showAllHistoryCategories) {
-      return [];
-    }
+    if (!historyCategory && !showAllHistoryCategories) return [];
 
     const keyword = search.trim().toLowerCase();
 
-    return margins
+    return historyData
       .filter((item) => {
-        const product = products.find((productItem) =>
-          marginBelongsToProduct(item, productItem),
-        );
-
-        if (!product) return false;
-
-        const matchesSearch =
-          !keyword ||
-          `${product.barcode} ${product.itemean} ${product.name} ${product.code}`
-            .toLowerCase()
-            .includes(keyword);
-
         const matchesCategory =
           showAllHistoryCategories || item.category === historyCategory;
 
-        const matchesStartDate = item.startDate >= historyStartDate;
+        const matchesStartDate =
+          !historyStartDate || item.startDate >= historyStartDate;
 
-        return matchesSearch && matchesCategory && matchesStartDate;
+        const matchesSearch =
+          !keyword ||
+          `${item.product?.name} ${item.product?.code} ${item.barcode} ${item.itemean}`
+            .toLowerCase()
+            .includes(keyword);
+
+        return matchesCategory && matchesStartDate && matchesSearch;
       })
-      .map((item) => ({
-        ...item,
-        product: products.find((product) =>
-          marginBelongsToProduct(item, product),
-        ),
-      }))
       .sort((a, b) => b.startDate.localeCompare(a.startDate));
   }, [
-    margins,
-    products,
+    historyData,
     search,
     historyCategory,
     showAllHistoryCategories,
@@ -691,54 +599,76 @@ function SellingPrices() {
   const reviewedDetails = useMemo(() => {
     if (!reviewingHistoryId) return null;
 
-    const historyItem = margins.find((item) => item.id === reviewingHistoryId);
+    const historyItem = historyData.find(
+      (item) => String(item.id) === String(reviewingHistoryId),
+    );
 
     if (!historyItem) return null;
 
-    const product = products.find((item) =>
-      marginBelongsToProduct(historyItem, item),
+    const costProduct = reviewCostProducts.find(
+      (product) => String(product.productId) === String(historyItem.productId),
     );
 
-    if (!product) return null;
-
-    const reviewDate = historyItem.startDate;
-
-    const costInfo = getProductCost(product, reviewDate);
-
-    const productMargins = margins.filter((item) =>
-      marginBelongsToProduct(item, product),
-    );
-
-    const categoryData = CATEGORIES.map((category) => {
-      const period = getActivePeriod(
-        productMargins.filter((item) => item.category === category),
-        reviewDate,
-      );
-
-      const cost = costInfo?.cost ?? null;
-      const profitMargin = period?.profitMargin ?? null;
-
-      const profit =
-        cost !== null && profitMargin !== null
-          ? (cost * profitMargin) / 100
-          : null;
-
-      return {
-        category,
-        period,
-        profitMargin,
-        profit,
-        sellingPrice: profit !== null ? Math.round(cost + profit) : null,
-      };
-    });
+    const mapped = costProduct ? mapCostProduct(costProduct) : null;
 
     return {
-      product,
-      reviewDate,
-      costInfo,
-      categoryData,
+      product: {
+        name: historyItem.product?.name || "منتج بدون اسم",
+        code: historyItem.product?.code || "",
+      },
+      reviewDate: historyItem.startDate,
+      costInfo: mapped?.costInfo || null,
+      categoryData:
+        mapped?.categoryData ||
+        CATEGORIES.map((category) => ({
+          category,
+          profitMargin: null,
+          sellingPrice: null,
+          profit: null,
+        })),
     };
-  }, [reviewingHistoryId, margins, products, exchanges, suppliers]);
+  }, [reviewingHistoryId, historyData, reviewCostProducts]);
+
+  /* ---------------------------------------------------------------------- */
+  /* Load Historical Cost Details                                           */
+  /* ---------------------------------------------------------------------- */
+
+  useEffect(() => {
+    if (!reviewingHistoryId) {
+      setReviewCostProducts([]);
+      return;
+    }
+
+    const historyItem = historyData.find(
+      (item) => String(item.id) === String(reviewingHistoryId),
+    );
+
+    if (!historyItem?.startDate) return;
+
+    let cancelled = false;
+
+    apiRequest(`/costs?date=${encodeURIComponent(historyItem.startDate)}`)
+      .then((response) => {
+        if (cancelled) return;
+
+        const eligibleProducts = Array.isArray(response.products)
+          ? response.products.filter(isMarginEligibleProduct)
+          : [];
+
+        setReviewCostProducts(eligibleProducts);
+      })
+      .catch((requestError) => {
+        console.error("[SellingPrices] Review costs error:", requestError);
+
+        if (!cancelled) {
+          setReviewCostProducts([]);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [reviewingHistoryId, historyData]);
 
   /* ---------------------------------------------------------------------- */
   /* Form Helpers                                                           */
@@ -761,6 +691,8 @@ function SellingPrices() {
     category = selectedCategory || CATEGORIES[0],
     date = selectedDate,
   ) => {
+    clearNotice();
+
     setForm({
       productId: String(productId || ""),
       category,
@@ -778,22 +710,31 @@ function SellingPrices() {
     });
   };
 
+  /* ---------------------------------------------------------------------- */
+  /* Edit Margin                                                            */
+  /* ---------------------------------------------------------------------- */
+
   const handleEdit = (item) => {
     if (!item) return;
 
+    clearNotice();
+
     if (item.endDate && item.endDate < TODAY) {
-      alert(
+      showNotice(
         "هذه فترة تاريخية منتهية ولا يمكن تعديلها. يمكنك إنشاء فترة جديدة.",
+        "warning",
       );
       return;
     }
 
-    const relatedProduct = products.find((product) =>
-      marginBelongsToProduct(item, product),
+    const productId = toText(item.productId);
+
+    const relatedProduct = products.find(
+      (product) => getProductId(product) === productId,
     );
 
     if (!relatedProduct) {
-      alert("تعذر العثور على المنتج المرتبط بفترة هامش الربح.");
+      showNotice("تعذر العثور على المنتج المرتبط بفترة هامش الربح.");
       return;
     }
 
@@ -805,7 +746,7 @@ function SellingPrices() {
     setEditingId(item.id);
 
     setForm({
-      productId: String(relatedProduct.id),
+      productId,
       category: item.category,
       startDate: newStartDate,
       profitMargin: String(item.profitMargin),
@@ -824,242 +765,183 @@ function SellingPrices() {
   /* Submit Form                                                            */
   /* ---------------------------------------------------------------------- */
 
-  const handleSubmit = (event) => {
+  const handleSubmit = async (event) => {
     event.preventDefault();
 
-    const productId = String(form.productId || "").trim();
+    if (saving) return;
 
-    const product = products.find((item) => String(item.id) === productId);
+    clearNotice();
+
+    const productId = toText(form.productId);
+
+    const product = products.find((item) => getProductId(item) === productId);
 
     if (!product) {
-      alert("يرجى اختيار منتج صحيح من كتالوج الدواجن.");
+      showNotice("يرجى اختيار منتج صحيح من قائمة المنتجات.");
       return;
     }
 
     if (!form.startDate) {
-      alert("يرجى تحديد تاريخ بداية الفترة.");
+      showNotice("يرجى تحديد تاريخ بداية الفترة.");
       return;
     }
 
-    const createPeriod = (category, profitMargin) => ({
-      id: createMarginId(),
+    setSaving(true);
 
-      // نفس معرف المنتج الأساسي المستخدم في ManufacturingCost.
-      // الأولوية للباركود حتى تتم المطابقة مع baseProductId.
-      productId: String(product.barcode || product.id),
+    try {
+      /* ---------------------------------------------------------------- */
+      /* Edit Existing Margin                                              */
+      /* ---------------------------------------------------------------- */
 
-      category,
-      startDate: form.startDate,
-      endDate: null,
-      profitMargin,
-    });
-
-    /* ------------------------------------------------------------------ */
-    /* Edit: One category only                                             */
-    /* ------------------------------------------------------------------ */
-
-    if (editingId !== null) {
-      const profitMargin = Number(form.profitMargin);
-
-      if (
-        form.profitMargin === "" ||
-        !Number.isFinite(profitMargin) ||
-        profitMargin < 0
-      ) {
-        alert("يرجى إدخال هامش ربح صحيح.");
-        return;
-      }
-
-      const matchingPeriods = margins.filter(
-        (item) =>
-          marginBelongsToProduct(item, product) &&
-          item.category === form.category,
-      );
-
-      const editingPeriod = matchingPeriods.find(
-        (item) => item.id === editingId,
-      );
-
-      if (!editingPeriod) {
-        alert("الفترة المطلوب تعديلها غير موجودة.");
-        return;
-      }
-
-      if (editingPeriod.endDate && editingPeriod.endDate < TODAY) {
-        alert("هذه الفترة منتهية بالفعل.");
-        return;
-      }
-
-      if (form.startDate <= editingPeriod.startDate) {
-        alert(`يجب اختيار تاريخ بعد ${formatDate(editingPeriod.startDate)}.`);
-        return;
-      }
-
-      const laterPeriod = matchingPeriods.find(
-        (item) => item.id !== editingId && item.startDate >= form.startDate,
-      );
-
-      if (laterPeriod) {
-        alert(
-          `يوجد سجل آخر يبدأ في ${formatDate(laterPeriod.startDate)} أو بعده.`,
-        );
-        return;
-      }
-
-      const overlappingPeriods = matchingPeriods.filter(
-        (item) =>
-          item.id !== editingId &&
-          item.startDate < form.startDate &&
-          (!item.endDate || item.endDate >= form.startDate),
-      );
-
-      const newPeriod = createPeriod(form.category, profitMargin);
-
-      setMargins((previous) => [
-        ...previous.map((item) => {
-          const shouldClose =
-            item.id === editingId ||
-            overlappingPeriods.some((period) => period.id === item.id);
-
-          return shouldClose
-            ? {
-                ...item,
-                endDate: getPreviousDate(form.startDate),
-              }
-            : item;
-        }),
-        newPeriod,
-      ]);
-
-      if (form.startDate <= TODAY) {
-        setSelectedDate(form.startDate);
-      }
-
-      resetForm();
-      setShowForm(false);
-
-      alert(
-        `تم إنشاء فترة جديدة للمنتج "${product.name}" في فئة "${form.category}" بنجاح.`,
-      );
-
-      return;
-    }
-
-    /* ------------------------------------------------------------------ */
-    /* Add: All categories for one product                                */
-    /* ------------------------------------------------------------------ */
-
-    const categoryValues = CATEGORIES.map((category) => ({
-      category,
-      value: form.categoryMargins?.[category] ?? "",
-    }));
-
-    const missingCategories = categoryValues.filter(
-      (item) => item.value === "",
-    );
-
-    if (missingCategories.length > 0) {
-      alert(
-        `يرجى إدخال هوامش الربح لجميع الفئات.\nالفئات الناقصة: ${missingCategories
-          .map((item) => item.category)
-          .join("، ")}`,
-      );
-      return;
-    }
-
-    const invalidCategory = categoryValues.find((item) => {
-      const value = Number(item.value);
-
-      return !Number.isFinite(value) || value < 0;
-    });
-
-    if (invalidCategory) {
-      alert(`هامش الربح في فئة "${invalidCategory.category}" غير صحيح.`);
-      return;
-    }
-
-    const newPeriods = [];
-
-    // التحقق من كل الفئات قبل إنشاء أي فترة.
-    for (const item of categoryValues) {
-      const matchingPeriods = margins.filter(
-        (period) =>
-          marginBelongsToProduct(period, product) &&
-          period.category === item.category,
-      );
-
-      const laterPeriod = matchingPeriods.find(
-        (period) => period.startDate >= form.startDate,
-      );
-
-      if (laterPeriod) {
-        alert(
-          `يوجد هامش ربح للمنتج "${product.name}" في فئة "${item.category}" يبدأ في ${formatDate(laterPeriod.startDate)} أو بعده. اختر تاريخًا مناسبًا.`,
-        );
-        return;
-      }
-
-      newPeriods.push(createPeriod(item.category, Number(item.value)));
-    }
-
-    // إغلاق الفترة السابقة لكل فئة بشكل مستقل.
-    setMargins((previous) => {
-      const updatedMargins = previous.map((period) => {
-        if (!marginBelongsToProduct(period, product)) {
-          return period;
-        }
-
-        const newCategoryPeriod = newPeriods.find(
-          (newPeriod) => newPeriod.category === period.category,
-        );
+      if (editingId !== null) {
+        const profitMargin = Number(form.profitMargin);
 
         if (
-          !newCategoryPeriod ||
-          period.startDate >= form.startDate ||
-          (period.endDate && period.endDate < form.startDate)
+          form.profitMargin === "" ||
+          !Number.isFinite(profitMargin) ||
+          profitMargin < 0 ||
+          profitMargin > 1000
         ) {
-          return period;
+          showNotice("يرجى إدخال هامش ربح صحيح.");
+          return;
         }
 
-        return {
-          ...period,
-          endDate: getPreviousDate(form.startDate),
-        };
+        const editingPeriod = margins.find(
+          (item) => String(item.id) === String(editingId),
+        );
+
+        if (!editingPeriod) {
+          showNotice("الفترة المطلوب تعديلها غير موجودة.");
+          return;
+        }
+
+        if (form.startDate <= editingPeriod.startDate) {
+          showNotice(
+            `يجب اختيار تاريخ بعد ${formatDate(editingPeriod.startDate)}.`,
+          );
+          return;
+        }
+
+        await apiRequest(`/margins/${editingId}`, "PUT", {
+          profitMargin,
+          startDate: form.startDate,
+          endDate: null,
+        });
+
+        await refreshPageData(form.startDate);
+        await loadHistory();
+
+        setSelectedDate(form.startDate);
+        resetForm(form.startDate);
+        setShowForm(false);
+
+        showNotice("تم حفظ تعديل هامش الربح بنجاح.", "success");
+        return;
+      }
+
+      /* ---------------------------------------------------------------- */
+      /* Add Margins for All Categories                                    */
+      /* ---------------------------------------------------------------- */
+
+      const categoryValues = CATEGORIES.map((category) => ({
+        sellingCategory: category,
+        profitMargin: form.categoryMargins?.[category] ?? "",
+      }));
+
+      const missingCategories = categoryValues.filter(
+        (item) => item.profitMargin === "",
+      );
+
+      if (missingCategories.length > 0) {
+        showNotice(
+          `يرجى إدخال هوامش الربح لجميع الفئات. الفئات الناقصة: ${missingCategories
+            .map((item) => item.sellingCategory)
+            .join("، ")}`,
+        );
+        return;
+      }
+
+      const invalidCategory = categoryValues.find((item) => {
+        const value = Number(item.profitMargin);
+
+        return !Number.isFinite(value) || value < 0 || value > 1000;
       });
 
-      return [...updatedMargins, ...newPeriods];
-    });
+      if (invalidCategory) {
+        showNotice(
+          `هامش الربح في فئة "${invalidCategory.sellingCategory}" غير صحيح.`,
+        );
+        return;
+      }
 
-    if (form.startDate <= TODAY) {
+      await apiRequest("/margins", "POST", {
+        productId,
+        startDate: form.startDate,
+        endDate: null,
+        margins: categoryValues.map((item) => ({
+          sellingCategory: item.sellingCategory,
+          profitMargin: Number(item.profitMargin),
+        })),
+      });
+
+      await refreshPageData(form.startDate);
+      await loadHistory();
+
       setSelectedDate(form.startDate);
+      resetForm(form.startDate);
+      setShowForm(false);
+
+      showNotice(
+        `تم حفظ هوامش الربح لجميع الفئات (${CATEGORIES.length}) للمنتج "${getProductName(product)}" بنجاح.`,
+        "success",
+      );
+    } catch (requestError) {
+      console.error("[SellingPrices] Saving margins error:", requestError);
+
+      showNotice(
+        requestError.message || "حدث خطأ أثناء حفظ هوامش الربح.",
+      );
+    } finally {
+      setSaving(false);
     }
-
-    resetForm();
-    setShowForm(false);
-
-    alert(
-      `تم حفظ هوامش الربح لجميع الفئات (${CATEGORIES.length}) للمنتج "${product.name}" بنجاح.`,
-    );
   };
 
   /* ---------------------------------------------------------------------- */
   /* Delete Period                                                          */
   /* ---------------------------------------------------------------------- */
 
-  const deletePeriod = (id) => {
+  const deletePeriod = async (id) => {
     if (!window.confirm("هل تريد حذف فترة هامش الربح هذه؟")) {
       return;
     }
 
-    setMargins((previous) => previous.filter((item) => item.id !== id));
+    clearNotice();
 
-    if (editingId === id) {
-      resetForm();
-      setShowForm(false);
-    }
+    try {
+      await apiRequest(`/margins/${id}`, "DELETE");
 
-    if (reviewingHistoryId === id) {
-      setReviewingHistoryId(null);
+      setMargins((previous) =>
+        previous.filter((item) => String(item.id) !== String(id)),
+      );
+
+      await loadHistory();
+
+      if (String(editingId) === String(id)) {
+        resetForm();
+        setShowForm(false);
+      }
+
+      if (String(reviewingHistoryId) === String(id)) {
+        setReviewingHistoryId(null);
+      }
+
+      showNotice("تم حذف فترة هامش الربح بنجاح.", "success");
+    } catch (requestError) {
+      console.error("[SellingPrices] Deleting margin error:", requestError);
+
+      showNotice(
+        requestError.message || "تعذر حذف فترة هامش الربح.",
+      );
     }
   };
 
@@ -1071,7 +953,7 @@ function SellingPrices() {
     {
       title: "إجمالي الأصناف",
       value: stats.products,
-      description: "عدد المنتجات الفعلية في كتالوج الدواجن",
+      description: "عدد المنتجات المؤهلة لهامش الربح",
       icon: "📦",
       color: "text-blue-700",
       bg: "bg-blue-50",
@@ -1079,7 +961,7 @@ function SellingPrices() {
     {
       title: "الأصناف ذات التكلفة",
       value: stats.availableProducts,
-      description: "أصناف لها بورصة ومعاملة مورد سارية",
+      description: "أصناف لها تكلفة محسوبة",
       icon: "💰",
       color: "text-green-700",
       bg: "bg-green-50",
@@ -1095,7 +977,7 @@ function SellingPrices() {
     {
       title: "متوسط هامش الربح",
       value: `${money(stats.averageMargin)}%`,
-      description: "متوسط الهوامش السارية",
+      description: "متوسط الهوامش المعروضة",
       icon: "📈",
       color: "text-purple-700",
       bg: "bg-purple-50",
@@ -1109,7 +991,7 @@ function SellingPrices() {
       : [];
 
   /* ---------------------------------------------------------------------- */
-  /* Render                                                                 */
+  /* Render                                                                  */
   /* ---------------------------------------------------------------------- */
 
   return (
@@ -1161,6 +1043,68 @@ function SellingPrices() {
             </button>
           </div>
 
+          {/* Page Notifications */}
+
+          {notice.message && (
+            <div
+              role="status"
+              aria-live="polite"
+              className={`mb-5 flex items-start justify-between gap-4 rounded-xl border p-4 text-sm font-semibold ${
+                notice.type === "success"
+                  ? "border-green-200 bg-green-50 text-green-700"
+                  : notice.type === "warning"
+                    ? "border-amber-200 bg-amber-50 text-amber-800"
+                    : "border-red-200 bg-red-50 text-red-700"
+              }`}
+            >
+              <div className="flex items-start gap-3">
+                <span className="text-lg">
+                  {notice.type === "success"
+                    ? "✓"
+                    : notice.type === "warning"
+                      ? "⚠"
+                      : "!"
+                  }
+                </span>
+
+                <p className="whitespace-pre-line leading-6">
+                  {notice.message}
+                </p>
+              </div>
+
+              <button
+                type="button"
+                onClick={clearNotice}
+                aria-label="إغلاق الإشعار"
+                className="shrink-0 rounded-lg px-2 py-1 text-lg leading-none opacity-70 transition hover:bg-black/5 hover:opacity-100"
+              >
+                ×
+              </button>
+            </div>
+          )}
+
+          {/* Error / Loading */}
+
+          {error && (
+            <div className="mb-5 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
+              {error}
+
+              <button
+                type="button"
+                onClick={() => refreshPageData(selectedDate)}
+                className="mr-3 font-bold underline"
+              >
+                إعادة المحاولة
+              </button>
+            </div>
+          )}
+
+          {loading && (
+            <div className="mb-5 rounded-xl border border-blue-100 bg-blue-50 p-3 text-sm font-semibold text-blue-700">
+              جارٍ تحميل بيانات التسعير من قاعدة البيانات...
+            </div>
+          )}
+
           {/* Statistics */}
 
           <div className="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
@@ -1209,7 +1153,7 @@ function SellingPrices() {
               </div>
 
               <span className="rounded-full bg-green-50 px-3 py-2 text-xs font-bold text-green-700">
-                ● حساب التكلفة تلقائي
+                ● التكلفة من قاعدة البيانات
               </span>
             </div>
 
@@ -1253,23 +1197,30 @@ function SellingPrices() {
               <button
                 type="button"
                 onClick={() => {
-                  setSelectedCategory("");
-                  setShowAllCategories(true);
+                  setShowAllCategories((previous) => {
+                    if (previous) {
+                      setSelectedCategory("");
+                      return false;
+                    }
+
+                    setSelectedCategory("");
+                    return true;
+                  });
                 }}
                 className={`${buttonClass} ${
                   showAllCategories
-                    ? "bg-orange-700 text-white"
+                    ? "bg-slate-700 text-white hover:bg-slate-800"
                     : "bg-orange-600 text-white hover:bg-orange-700"
                 }`}
               >
-                عرض أسعار كل الفئات
+                {showAllCategories
+                  ? "إخفاء أسعار كل الفئات"
+                  : "عرض أسعار كل الفئات"}
               </button>
 
               <button
                 type="button"
                 onClick={() => {
-                  console.log("Add margin button clicked");
-
                   if (showForm) {
                     resetForm();
                     setShowForm(false);
@@ -1294,20 +1245,19 @@ function SellingPrices() {
                 <div className="mb-5">
                   <h3 className="font-extrabold text-slate-800">
                     {editingId !== null
-                      ? "إنشاء فترة جديدة لهامش ربح"
+                      ? "تعديل هامش الربح"
                       : "إضافة هوامش الربح للمنتج"}
                   </h3>
 
                   <p className="mt-1 text-xs leading-6 text-slate-500">
                     اختر المنتج أولًا، ثم أدخل هامش الربح لكل فئة بشكل مستقل.
-                    سيتم حفظ جميع الفئات معًا دون التأثير على المنتجات الأخرى.
                   </p>
                 </div>
 
                 {products.length === 0 ? (
                   <div className="rounded-xl border border-orange-200 bg-white p-5 text-sm text-orange-700">
-                    لا توجد منتجات فعلية في كتالوج الدواجن حاليًا. أضف المنتجات
-                    أولًا من إدارة قطاع الدواجن.
+                    لا توجد منتجات مؤهلة لهامش الربح في قاعدة البيانات لهذا
+                    التاريخ.
                   </div>
                 ) : (
                   <form onSubmit={handleSubmit}>
@@ -1331,11 +1281,16 @@ function SellingPrices() {
                         >
                           <option value="">اختر المنتج</option>
 
-                          {products.map((product) => (
-                            <option key={product.id} value={product.id}>
-                              {product.name} - {product.code}
-                            </option>
-                          ))}
+                          {products.map((product) => {
+                            const id = getProductId(product);
+
+                            return (
+                              <option key={id} value={id}>
+                                {getProductName(product)} -{" "}
+                                {getProductCode(product)}
+                              </option>
+                            );
+                          })}
                         </select>
                       </div>
 
@@ -1350,8 +1305,10 @@ function SellingPrices() {
                           min={
                             editingId !== null
                               ? getNextDate(
-                                  margins.find((item) => item.id === editingId)
-                                    ?.startDate || TODAY,
+                                  margins.find(
+                                    (item) =>
+                                      String(item.id) === String(editingId),
+                                  )?.startDate || TODAY,
                                 )
                               : undefined
                           }
@@ -1389,11 +1346,12 @@ function SellingPrices() {
                           <div className="mb-4 rounded-xl border border-green-200 bg-green-50 px-4 py-3 text-sm text-green-800">
                             المنتج المختار:{" "}
                             <strong>
-                              {
+                              {getProductName(
                                 products.find(
-                                  (item) => item.id === form.productId,
-                                )?.name
-                              }
+                                  (item) =>
+                                    getProductId(item) === form.productId,
+                                ),
+                              )}
                             </strong>
                           </div>
                         ) : (
@@ -1427,6 +1385,7 @@ function SellingPrices() {
                                   id={`margin-${index}`}
                                   type="number"
                                   min="0"
+                                  max="1000"
                                   step="0.01"
                                   value={form.categoryMargins?.[category] ?? ""}
                                   onChange={(event) =>
@@ -1462,6 +1421,7 @@ function SellingPrices() {
                           <input
                             type="number"
                             min="0"
+                            max="1000"
                             step="0.01"
                             value={form.profitMargin}
                             onChange={(event) =>
@@ -1481,7 +1441,7 @@ function SellingPrices() {
                         </div>
 
                         <p className="mt-2 text-xs text-slate-500">
-                          سيتم إنشاء فترة جديدة لهذه الفئة فقط.
+                          سيتم تحديث فترة هامش الربح من خلال قاعدة البيانات.
                         </p>
                       </div>
                     )}
@@ -1489,12 +1449,14 @@ function SellingPrices() {
                     <div className="mt-5 flex flex-wrap gap-3">
                       <button
                         type="submit"
-                        disabled={!form.productId}
+                        disabled={!form.productId || saving}
                         className={`${buttonClass} bg-orange-600 text-white hover:bg-orange-700 disabled:cursor-not-allowed disabled:opacity-50`}
                       >
-                        {editingId !== null
-                          ? "✓ حفظ وإنشاء فترة جديدة"
-                          : "✓ حفظ هوامش الفئات"}
+                        {saving
+                          ? "جارٍ الحفظ..."
+                          : editingId !== null
+                            ? "✓ حفظ التعديل"
+                            : "✓ حفظ هوامش الفئات"}
                       </button>
 
                       <button
@@ -1705,22 +1667,18 @@ function SellingPrices() {
                                     <p>
                                       المعامل الأعلى:{" "}
                                       <strong className="text-orange-700">
-                                        × {product.costInfo.factor}
+                                        × {product.costInfo.factor ?? "-"}
                                       </strong>
                                     </p>
                                   </div>
 
                                   <div className="mt-3 rounded-md bg-blue-50 p-2 text-center">
                                     <p className="text-[10px] text-blue-600">
-                                      معادلة حساب التكلفة
+                                      أعلى تكلفة مسجلة في قاعدة البيانات
                                     </p>
 
                                     <p className="mt-1 font-extrabold text-blue-800">
-                                      {money(product.costInfo.exchangePrice)}
-                                      {" × "}
-                                      {product.costInfo.factor}
-                                      {" = "}
-                                      {money(product.costInfo.highestCost)}
+                                      {money(product.costInfo.highestCost)} جنيه
                                     </p>
                                   </div>
                                 </div>
@@ -1733,12 +1691,15 @@ function SellingPrices() {
 
                                   <div className="mt-2 space-y-2">
                                     {product.costInfo.supplierCosts.map(
-                                      (supplier) => (
+                                      (supplier, supplierIndex) => (
                                         <div
-                                          key={supplier.supplierId}
+                                          key={
+                                            supplier.supplierId ??
+                                            `supplier-${supplierIndex}`
+                                          }
                                           className={`rounded-md border p-2 text-[10px] ${
-                                            supplier.supplierId ===
-                                            product.costInfo.supplier.id
+                                            Number(supplier.cost) ===
+                                            Number(product.costInfo.highestCost)
                                               ? "border-green-200 bg-green-50"
                                               : "border-slate-100 bg-slate-50"
                                           }`}
@@ -1748,8 +1709,10 @@ function SellingPrices() {
                                               {supplier.supplierName}
                                             </strong>
 
-                                            {supplier.supplierId ===
-                                              product.costInfo.supplier.id && (
+                                            {Number(supplier.cost) ===
+                                              Number(
+                                                product.costInfo.highestCost,
+                                              ) && (
                                               <span className="font-bold text-green-700">
                                                 الأعلى
                                               </span>
@@ -1762,12 +1725,7 @@ function SellingPrices() {
                                           </p>
 
                                           <p className="text-slate-500">
-                                            مصدر السعر:{" "}
-                                            {supplier.exchangePriceType}
-                                          </p>
-
-                                          <p className="text-slate-500">
-                                            المعامل: × {supplier.factor}
+                                            المعامل: × {supplier.factor ?? "-"}
                                           </p>
 
                                           <p className="mt-1 font-extrabold text-slate-800">
@@ -1781,7 +1739,7 @@ function SellingPrices() {
                               </div>
                             ) : (
                               <span className="text-xs text-slate-400">
-                                لا توجد بورصة أو معاملات موردين سارية في التاريخ
+                                لا توجد تكلفة متاحة لهذا المنتج في التاريخ
                                 المحدد
                               </span>
                             )}
@@ -1865,26 +1823,24 @@ function SellingPrices() {
                   <div className="grid grid-cols-1 gap-3 text-xs leading-6 text-slate-500 md:grid-cols-3">
                     <div className="rounded-xl border border-slate-200 bg-white p-4">
                       <span className="mb-1 block font-bold text-blue-700">
-                        01 - تحديد سعر البورصة
+                        01 - تحديد التكلفة
                       </span>
-                      يتم جلب آخر بورصة بتاريخ لا يتجاوز تاريخ التسعير، مع
-                      استخدام السعر المعدل للمورد إن وجد.
+                      يتم جلب التكلفة المحسوبة من قاعدة البيانات حسب تاريخ
+                      التسعير.
                     </div>
 
                     <div className="rounded-xl border border-slate-200 bg-white p-4">
                       <span className="mb-1 block font-bold text-orange-700">
-                        02 - حساب تكلفة الموردين
+                        02 - تحديد هامش الربح
                       </span>
-                      يتم حساب تكلفة كل مورد حسب معامل المنتج ومعاملات الفروع،
-                      ثم اختيار أعلى تكلفة.
+                      يتم جلب هامش الربح المحفوظ لكل منتج ولكل فئة.
                     </div>
 
                     <div className="rounded-xl border border-slate-200 bg-white p-4">
                       <span className="mb-1 block font-bold text-green-700">
-                        03 - حساب سعر البيع
+                        03 - سعر البيع
                       </span>
-                      سعر البيع = أعلى تكلفة × (1 + هامش ربح الفئة ÷ 100)، ثم
-                      تقريب الناتج لأقرب جنيه صحيح.
+                      سعر البيع المعروض هو السعر المحسوب من الـ API.
                     </div>
                   </div>
                 </div>
@@ -2038,7 +1994,8 @@ function SellingPrices() {
                           {history.map((item) => {
                             const status = getPeriodStatus(item);
 
-                            const isReviewing = reviewingHistoryId === item.id;
+                            const isReviewing =
+                              String(reviewingHistoryId) === String(item.id);
 
                             return (
                               <Fragment key={item.id}>
@@ -2101,7 +2058,7 @@ function SellingPrices() {
                                         disabled={status === "منتهية"}
                                         className="rounded-lg bg-blue-50 px-3 py-2 text-xs font-bold text-blue-700 hover:bg-blue-100 disabled:cursor-not-allowed disabled:opacity-40"
                                       >
-                                        إنشاء فترة جديدة
+                                        تعديل / فترة جديدة
                                       </button>
 
                                       <button
@@ -2116,7 +2073,7 @@ function SellingPrices() {
                                         type="button"
                                         onClick={() =>
                                           setReviewingHistoryId((current) =>
-                                            current === item.id
+                                            String(current) === String(item.id)
                                               ? null
                                               : item.id,
                                           )
@@ -2226,17 +2183,15 @@ function SellingPrices() {
 
                                                   <p className="text-xs text-slate-600">
                                                     المعامل الأعلى: ×{" "}
-                                                    {
-                                                      reviewedDetails.costInfo
-                                                        .factor
-                                                    }
+                                                    {reviewedDetails.costInfo
+                                                      .factor ?? "-"}
                                                   </p>
                                                 </div>
                                               </div>
                                             ) : (
                                               <p className="text-sm text-slate-400">
-                                                لا توجد بورصة أو معاملات موردين
-                                                سارية في تاريخ هذه الفترة.
+                                                لا توجد تكلفة متاحة لهذا المنتج
+                                                في تاريخ هذه الفترة.
                                               </p>
                                             )}
                                           </div>
@@ -2251,9 +2206,12 @@ function SellingPrices() {
 
                                             <div className="space-y-2">
                                               {reviewedDetails.costInfo?.supplierCosts.map(
-                                                (supplier) => (
+                                                (supplier, supplierIndex) => (
                                                   <div
-                                                    key={supplier.supplierId}
+                                                    key={
+                                                      supplier.supplierId ??
+                                                      `review-supplier-${supplierIndex}`
+                                                    }
                                                     className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs"
                                                   >
                                                     <strong>
@@ -2270,7 +2228,7 @@ function SellingPrices() {
 
                                                     <p className="text-slate-600">
                                                       المعامل: ×{" "}
-                                                      {supplier.factor}
+                                                      {supplier.factor ?? "-"}
                                                     </p>
 
                                                     <p className="mt-1 font-extrabold text-slate-800">
@@ -2382,8 +2340,8 @@ function SellingPrices() {
           {/* Footer */}
 
           <div className="mt-5 text-center text-xs text-slate-400">
-            هامش ربح الأصناف • {products.length} منتج فعلي • {CATEGORIES.length}{" "}
-            فئات • {margins.length} فترة محفوظة
+            هامش ربح الأصناف • {products.length} منتج مؤهل • {CATEGORIES.length}{" "}
+            فئات • {historyData.length} فترة محفوظة
           </div>
         </div>
       </main>
