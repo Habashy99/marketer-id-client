@@ -1,16 +1,11 @@
+
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import Header from "../../header.jsx";
 import { sendHttpReq } from "../../../lib/httpHandler.jsx";
 
 const ALLOWED_FILE_EXTENSIONS = [
-  "jpg",
-  "jpeg",
-  "png",
-  "webp",
-  "pdf",
-  "xls",
-  "xlsx",
+  "jpg", "jpeg", "png", "webp", "pdf", "xls", "xlsx",
 ];
 
 const MAX_ATTACHMENT_SIZE = 20 * 1024 * 1024;
@@ -54,6 +49,15 @@ const normalizeText = (value) =>
     .replace(/\s+/g, " ")
     .toLowerCase();
 
+const toAmount = (value, fallback = 0) => {
+  if (value === null || value === undefined || value === "") {
+    return fallback;
+  }
+
+  const number = Number(value);
+  return Number.isFinite(number) ? number : fallback;
+};
+
 const getStableProductKey = (product) => {
   if (product?.key) return String(product.key);
 
@@ -86,10 +90,25 @@ const normalizeProductSupplier = (supplier) => ({
   periods: (supplier.periods || []).map((period) => ({
     ...period,
     supplierId: normalizeId(period.supplierId ?? supplier.id),
-    additionalAmount: Number(period.additionalAmount ?? 0),
+
+    // المبلغ القديم على مستوى المورد/الفترة.
+    additionalAmount: toAmount(period.additionalAmount),
+
+    // المعامل الأساسي لكل منتج.
     productFactors: period.productFactors || {},
+
+    // المبلغ الإضافي الأساسي لكل منتج.
+    productAdditionalAmounts: period.productAdditionalAmounts || {},
+
+    // نوع البورصة لكل منتج.
     productTypes: period.productTypes || {},
+
+    // معاملات الفروع.
     overrides: period.overrides || {},
+
+    // المبالغ الإضافية للفروع.
+    additionalAmountOverrides:
+      period.additionalAmountOverrides || {},
 
     productsSnapshot: (period.productsSnapshot || []).map((product) => ({
       ...product,
@@ -107,14 +126,13 @@ const normalizeProductSupplier = (supplier) => ({
 const getPeriodStatus = (period) => {
   if (!period) return "لا توجد فترة";
 
-  const today = TODAY;
   const startDate = String(period.startDate || "").slice(0, 10);
   const endDate = period.endDate
     ? String(period.endDate).slice(0, 10)
     : null;
 
-  if (startDate && today < startDate) return "قادمة";
-  if (endDate && today > endDate) return "منتهية";
+  if (startDate && TODAY < startDate) return "قادمة";
+  if (endDate && TODAY > endDate) return "منتهية";
 
   return "نشطة";
 };
@@ -183,11 +201,25 @@ const getActivePeriod = (periods, date) =>
     );
   });
 
-const countOverrides = (overrides = {}) =>
-  Object.values(overrides).reduce(
-    (total, branches) => total + Object.keys(branches || {}).length,
-    0,
-  );
+const countOverrides = (overrides = {}, additionalOverrides = {}) => {
+  const productKeys = new Set([
+    ...Object.keys(overrides || {}),
+    ...Object.keys(additionalOverrides || {}),
+  ]);
+
+  let total = 0;
+
+  productKeys.forEach((productKey) => {
+    const factorBranches = Object.keys(overrides?.[productKey] || {});
+    const amountBranches = Object.keys(
+      additionalOverrides?.[productKey] || {},
+    );
+
+    total += new Set([...factorBranches, ...amountBranches]).size;
+  });
+
+  return total;
+};
 
 const countProductFactors = (factors = {}) =>
   Object.values(factors).filter(
@@ -299,6 +331,8 @@ function SupplierFactors() {
 
   const [configurationTarget, setConfigurationTarget] = useState(null);
   const [productFactorInputs, setProductFactorInputs] = useState({});
+  const [productAdditionalAmountInputs, setProductAdditionalAmountInputs] =
+    useState({});
   const [configurationSaving, setConfigurationSaving] = useState(false);
 
   const [historySupplier, setHistorySupplier] = useState("");
@@ -312,6 +346,8 @@ function SupplierFactors() {
 
   const [editingCell, setEditingCell] = useState(null);
   const [editingValue, setEditingValue] = useState("");
+  const [editingAdditionalAmount, setEditingAdditionalAmount] =
+    useState("");
   const [savingCell, setSavingCell] = useState(false);
 
   const inputClass =
@@ -417,7 +453,7 @@ function SupplierFactors() {
           productType: row.type,
           exchangeDate: row.exchangeDate,
           marketPrice: row.marketPrice,
-          additionalAmount: Number(row.additionalAmount ?? 0),
+          additionalAmount: toAmount(row.additionalAmount),
           priceSource: row.priceSource,
           highestFactor: row.highestFactor,
           cost: row.cost,
@@ -524,7 +560,12 @@ function SupplierFactors() {
   );
 
   const totalOverrides = allPeriods.reduce(
-    (total, period) => total + countOverrides(period.overrides),
+    (total, period) =>
+      total +
+      countOverrides(
+        period.overrides,
+        period.additionalAmountOverrides,
+      ),
     0,
   );
 
@@ -538,6 +579,24 @@ function SupplierFactors() {
     );
 
     return supplier?.products || [];
+  };
+
+  const getBaseFactor = (period, product) => {
+    if (!period || !product) return "";
+
+    const key = getStableProductKey(product);
+    return period.productFactors?.[key] ?? "";
+  };
+
+  const getBaseAdditionalAmount = (period, product) => {
+    if (!period || !product) return 0;
+
+    const key = getStableProductKey(product);
+
+    return toAmount(
+      period.productAdditionalAmounts?.[key],
+      0,
+    );
   };
 
   const getFactor = (period, product, branch = null) => {
@@ -557,7 +616,45 @@ function SupplierFactors() {
       }
     }
 
-    return period.productFactors?.[key] ?? "";
+    return getBaseFactor(period, product);
+  };
+
+  const getAdditionalAmount = (period, product, branch = null) => {
+    if (!period || !product) return 0;
+
+    const key = getStableProductKey(product);
+
+    if (branch) {
+      const branchAmount =
+        period.additionalAmountOverrides?.[key]?.[String(branch.id)];
+
+      if (
+        branchAmount !== null &&
+        branchAmount !== undefined &&
+        branchAmount !== ""
+      ) {
+        return toAmount(branchAmount);
+      }
+    }
+
+    return getBaseAdditionalAmount(period, product);
+  };
+
+  const hasBranchOverride = (period, product, branch) => {
+    if (!period || !product || !branch) return false;
+
+    const key = getStableProductKey(product);
+    const branchId = String(branch.id);
+
+    const hasFactor =
+      period.overrides?.[key]?.[branchId] !== undefined &&
+      period.overrides?.[key]?.[branchId] !== null;
+
+    const hasAmount =
+      period.additionalAmountOverrides?.[key]?.[branchId] !== undefined &&
+      period.additionalAmountOverrides?.[key]?.[branchId] !== null;
+
+    return hasFactor || hasAmount;
   };
 
   /* ------------------------------------------------------------------------ */
@@ -650,7 +747,7 @@ function SupplierFactors() {
       const link = document.createElement("a");
 
       const disposition = response.headers.get("Content-Disposition") || "";
-      const encodedName = disposition.match(/filename\\*=UTF-8''([^;]+)/i);
+      const encodedName = disposition.match(/filename\*=UTF-8''([^;]+)/i);
 
       let fileName = attachment.originalName || "attachment";
 
@@ -711,7 +808,10 @@ function SupplierFactors() {
 
     formData.append("supplierId", newPeriod.supplierId);
     formData.append("startDate", newPeriod.startDate);
+
+    // المبلغ القديم على مستوى الفترة فقط.
     formData.append("additionalAmount", String(additionalAmount));
+
     formData.append("file", selectedPeriodFile);
 
     setPeriodSubmitting(true);
@@ -736,6 +836,7 @@ function SupplierFactors() {
       });
 
       setProductFactorInputs({});
+      setProductAdditionalAmountInputs({});
       setSelectedDate(response.period.startDate);
       setSearchedSupplier("");
       setSearch("");
@@ -777,15 +878,25 @@ function SupplierFactors() {
   useEffect(() => {
     if (!configurationTarget || !configurationPeriod) return;
 
-    const initialInputs = {};
+    const initialFactors = {};
+    const initialAdditionalAmounts = {};
 
     configurationProducts.forEach((product) => {
       const key = getStableProductKey(product);
-      initialInputs[key] =
+
+      initialFactors[key] =
         configurationPeriod.productFactors?.[key] ?? "";
+
+      initialAdditionalAmounts[key] = String(
+        toAmount(
+          configurationPeriod.productAdditionalAmounts?.[key],
+          0,
+        ),
+      );
     });
 
-    setProductFactorInputs(initialInputs);
+    setProductFactorInputs(initialFactors);
+    setProductAdditionalAmountInputs(initialAdditionalAmounts);
   }, [
     configurationTarget?.periodId,
     configurationPeriod?.id,
@@ -832,6 +943,10 @@ function SupplierFactors() {
     for (const product of configurationProducts) {
       const key = getStableProductKey(product);
       const factor = Number(productFactorInputs[key]);
+      const additionalAmount = Number(
+        productAdditionalAmountInputs[key] ?? 0,
+      );
+
       const productId = Number(product.id ?? product.productId);
 
       if (
@@ -844,6 +959,16 @@ function SupplierFactors() {
         return;
       }
 
+      if (
+        !Number.isFinite(additionalAmount) ||
+        additionalAmount < 0
+      ) {
+        showNotice(
+          `أدخل مبلغًا إضافيًا صحيحًا للمنتج: ${product.name}`,
+        );
+        return;
+      }
+
       const type = getPeriodProductType(
         configurationPeriod,
         product,
@@ -852,6 +977,7 @@ function SupplierFactors() {
       products.push({
         productId,
         factor,
+        additionalAmount,
         type,
       });
     }
@@ -873,6 +999,7 @@ function SupplierFactors() {
 
       setConfigurationTarget(null);
       setProductFactorInputs({});
+      setProductAdditionalAmountInputs({});
 
       showNotice(
         response.message || "تم حفظ معاملات المنتجات بنجاح",
@@ -886,7 +1013,7 @@ function SupplierFactors() {
   };
 
   /* ------------------------------------------------------------------------ */
-  /* Edit Product / Branch Factor                                             */
+  /* Edit Product / Branch Factor And Additional Amount                       */
   /* ------------------------------------------------------------------------ */
 
   const startEditing = (supplier, period, product, branch = null) => {
@@ -900,20 +1027,36 @@ function SupplierFactors() {
       branchId: branch ? branch.id : null,
     });
 
-    setEditingValue(String(getFactor(period, product, branch) ?? ""));
+    setEditingValue(
+      String(getFactor(period, product, branch) ?? ""),
+    );
+
+    setEditingAdditionalAmount(
+      String(getAdditionalAmount(period, product, branch) ?? 0),
+    );
   };
 
   const cancelEditing = () => {
     setEditingCell(null);
     setEditingValue("");
+    setEditingAdditionalAmount("");
   };
 
   const saveCell = async (supplier, period, product, branch = null) => {
     const factor = Number(editingValue);
+    const additionalAmount = Number(editingAdditionalAmount);
     const productId = Number(product.id ?? product.productId);
 
     if (!Number.isFinite(factor) || factor <= 0) {
       showNotice("أدخل معاملًا صحيحًا أكبر من صفر");
+      return;
+    }
+
+    if (
+      !Number.isFinite(additionalAmount) ||
+      additionalAmount < 0
+    ) {
+      showNotice("المبلغ الإضافي يجب أن يكون رقمًا صحيحًا ولا يقل عن صفر");
       return;
     }
 
@@ -927,30 +1070,39 @@ function SupplierFactors() {
     try {
       let response;
 
+      // نرسل القيمتين معًا حتى لا يتم فقد القيمة التي لم يغيّرها المستخدم.
+      const payload = {
+        factor,
+        additionalAmount,
+      };
+
       if (branch) {
         response = await sendHttpReq(
           `supplier-factors/periods/${period.id}/products/${productId}/branches/${branch.id}`,
           "PUT",
-          { factor },
+          payload,
         );
       } else {
         response = await sendHttpReq(
           `supplier-factors/periods/${period.id}/products/${productId}/factor`,
           "PUT",
-          { factor },
+          payload,
         );
       }
 
       if (!response?.success) {
-        throw new Error(response?.message || "تعذر حفظ المعامل");
+        throw new Error(response?.message || "تعذر حفظ بيانات المنتج");
       }
 
       await loadSupplierFactors();
       cancelEditing();
 
-      showNotice(response.message || "تم حفظ المعامل بنجاح", "success");
+      showNotice(
+        response.message || "تم حفظ المعامل والمبلغ الإضافي بنجاح",
+        "success",
+      );
     } catch (error) {
-      showNotice(error.message || "حدث خطأ أثناء حفظ المعامل");
+      showNotice(error.message || "حدث خطأ أثناء حفظ البيانات");
     } finally {
       setSavingCell(false);
     }
@@ -961,7 +1113,7 @@ function SupplierFactors() {
 
     if (
       !window.confirm(
-        `هل تريد إعادة معامل فرع ${branch.name} إلى المعامل الأساسي؟`,
+        `هل تريد إعادة معامل ومبلغ فرع ${branch.name} إلى القيم الأساسية للمنتج؟`,
       )
     ) {
       return;
@@ -974,15 +1126,18 @@ function SupplierFactors() {
       );
 
       if (!response?.success) {
-        throw new Error(response?.message || "تعذر إعادة معامل الفرع");
+        throw new Error(response?.message || "تعذر إعادة بيانات الفرع");
       }
 
       await loadSupplierFactors();
       cancelEditing();
 
-      showNotice(response.message || "تمت إعادة معامل الفرع", "success");
+      showNotice(
+        response.message || "تمت إعادة بيانات الفرع إلى القيم الأساسية",
+        "success",
+      );
     } catch (error) {
-      showNotice(error.message || "حدث خطأ أثناء إعادة معامل الفرع");
+      showNotice(error.message || "حدث خطأ أثناء إعادة بيانات الفرع");
     }
   };
 
@@ -1005,26 +1160,54 @@ function SupplierFactors() {
       String(editingCell.productKey) === String(productKey) &&
       String(editingCell.branchId ?? "") === String(branch?.id ?? "");
 
-    const value = getFactor(period, product, branch);
+    const factorValue = getFactor(period, product, branch);
+    const additionalAmountValue = getAdditionalAmount(
+      period,
+      product,
+      branch,
+    );
 
-    const hasOverride =
-      branch &&
-      period.overrides?.[productKey]?.[String(branch.id)] !== undefined;
+    const hasOverride = branch
+      ? hasBranchOverride(period, product, branch)
+      : false;
 
     if (isEditing) {
       return (
-        <div className="flex min-w-32 flex-col items-center gap-2">
-          <input
-            type="number"
-            min="0.0001"
-            step="0.0001"
-            autoFocus
-            value={editingValue}
-            onChange={(event) => setEditingValue(event.target.value)}
-            className="w-28 rounded-lg border border-orange-300 px-2 py-1.5 text-center outline-none focus:ring-2 focus:ring-orange-100"
-          />
+        <div className="flex min-w-36 flex-col items-center gap-2">
+          <div className="w-full">
+            <label className="mb-1 block text-[10px] font-semibold text-blue-700">
+              المعامل
+            </label>
 
-          <div className="flex items-center gap-1">
+            <input
+              type="number"
+              min="0.0001"
+              step="0.0001"
+              autoFocus
+              value={editingValue}
+              onChange={(event) => setEditingValue(event.target.value)}
+              className="w-full rounded-lg border border-blue-300 px-2 py-1.5 text-center outline-none focus:ring-2 focus:ring-blue-100"
+            />
+          </div>
+
+          <div className="w-full">
+            <label className="mb-1 block text-[10px] font-semibold text-orange-700">
+              المبلغ الإضافي
+            </label>
+
+            <input
+              type="number"
+              min="0"
+              step="0.0001"
+              value={editingAdditionalAmount}
+              onChange={(event) =>
+                setEditingAdditionalAmount(event.target.value)
+              }
+              className="w-full rounded-lg border border-orange-300 px-2 py-1.5 text-center outline-none focus:ring-2 focus:ring-orange-100"
+            />
+          </div>
+
+          <div className="flex flex-wrap items-center justify-center gap-1">
             <button
               type="button"
               disabled={savingCell}
@@ -1052,7 +1235,7 @@ function SupplierFactors() {
                 }
                 className="rounded-md bg-red-50 px-2 py-1 text-[10px] font-bold text-red-600 hover:bg-red-100"
               >
-                إعادة
+                إعادة للأساس
               </button>
             )}
           </div>
@@ -1060,24 +1243,12 @@ function SupplierFactors() {
       );
     }
 
-    if (value === "" || value === null || value === undefined) {
-      return (
-        <button
-          type="button"
-          onClick={() => startEditing(supplier, period, product, branch)}
-          className="rounded-lg border border-dashed border-slate-300 px-3 py-2 text-xs text-slate-400 transition hover:border-orange-400 hover:text-orange-600"
-        >
-          + إضافة
-        </button>
-      );
-    }
-
     return (
       <button
         type="button"
         onClick={() => startEditing(supplier, period, product, branch)}
-        title="اضغط لتعديل المعامل"
-        className={`min-w-16 rounded-lg px-3 py-2 font-bold transition hover:ring-2 hover:ring-orange-200 ${
+        title="اضغط لتعديل المعامل والمبلغ الإضافي"
+        className={`flex min-w-28 flex-col items-center gap-1 rounded-lg px-2 py-2 transition hover:ring-2 hover:ring-orange-200 ${
           branch
             ? hasOverride
               ? "bg-orange-50 text-orange-700"
@@ -1085,9 +1256,21 @@ function SupplierFactors() {
             : "bg-blue-50 text-blue-700"
         }`}
       >
-        {formatNumber(value)}
+        <span className="text-[10px] text-slate-500">المعامل</span>
+        <span className="font-bold">
+          {formatNumber(factorValue)}
+        </span>
+
+        <span className="mt-1 border-t border-current/10 pt-1 text-[10px] text-slate-500">
+          المبلغ الإضافي
+        </span>
+
+        <span className="font-bold text-orange-700">
+          {formatNumber(additionalAmountValue)}
+        </span>
+
         {branch && hasOverride && (
-          <span className="mr-1 text-[9px]">●</span>
+          <span className="text-[9px] font-bold">● تعديل فرع</span>
         )}
       </button>
     );
@@ -1127,8 +1310,8 @@ function SupplierFactors() {
               </h1>
 
               <p className="mt-2 text-sm text-slate-500">
-                إدارة معاملات كل منتج لكل مورد وتخصيص معاملات الفروع
-                بشكل مستقل.
+                إدارة معامل ومبلغ إضافي لكل منتج، مع إمكانية تخصيص
+                القيم لكل فرع بشكل مستقل.
               </p>
             </div>
 
@@ -1231,7 +1414,7 @@ function SupplierFactors() {
             <StatCard
               title="تعديلات الفروع"
               value={totalOverrides}
-              description="معاملات الفروع المختلفة"
+              description="تعديلات المعامل أو المبلغ الإضافي"
               icon="🏬"
               color="orange"
             />
@@ -1279,7 +1462,7 @@ function SupplierFactors() {
             <section className="rounded-2xl border border-orange-200 bg-white p-5 shadow-sm">
               <SectionTitle
                 title="إضافة فترة معاملات جديدة"
-                description="اختر المورد وتاريخ بداية الفترة والمبلغ الإضافي وارفق ملف المعاملات."
+                description="اختر المورد وتاريخ بداية الفترة والمبلغ الإضافي القديم على مستوى المورد، وأرفق ملف المعاملات."
               >
                 <button
                   type="button"
@@ -1351,7 +1534,7 @@ function SupplierFactors() {
 
                   <div>
                     <label className="mb-2 block text-sm font-semibold text-slate-700">
-                      المبلغ الإضافي للمورد
+                      المبلغ الإضافي القديم للمورد
                     </label>
 
                     <input
@@ -1370,8 +1553,8 @@ function SupplierFactors() {
                     />
 
                     <p className="mt-1 text-xs text-slate-400">
-                      يُضاف إلى سعر البورصة قبل تطبيق المعامل. اتركه صفرًا
-                      إذا لم يوجد مبلغ إضافي.
+                      هذا الحقل محفوظ على مستوى الفترة فقط، وليس
+                      المبلغ الإضافي الخاص بكل منتج.
                     </p>
                   </div>
 
@@ -1455,8 +1638,9 @@ function SupplierFactors() {
 
               <form onSubmit={handleSaveProductFactors}>
                 <div className="mb-4 rounded-xl bg-blue-50 p-3 text-sm text-blue-800">
-                  أدخل معامل كل منتج وحدد نوعه. سيتم تطبيق المعامل الأساسي
-                  على جميع الفروع، ويمكنك تعديل أي فرع بشكل منفصل بعد الحفظ.
+                  أدخل المعامل الأساسي والمبلغ الإضافي الأساسي لكل منتج،
+                  وحدد نوع البورصة. سيتم تطبيق القيم الأساسية على الفروع،
+                  ويمكنك تخصيص كل فرع بعد الحفظ.
                 </div>
 
                 {configurationProducts.length === 0 ? (
@@ -1465,7 +1649,7 @@ function SupplierFactors() {
                   </p>
                 ) : (
                   <div className="overflow-x-auto rounded-xl border border-slate-200">
-                    <table className="w-full min-w-175 text-sm">
+                    <table className="w-full min-w-225 text-sm">
                       <thead className="bg-slate-100 text-slate-700">
                         <tr>
                           <th className="p-3 text-right">#</th>
@@ -1474,6 +1658,9 @@ function SupplierFactors() {
                           <th className="p-3 text-right">النوع</th>
                           <th className="p-3 text-center">
                             المعامل الأساسي
+                          </th>
+                          <th className="p-3 text-center">
+                            المبلغ الإضافي الأساسي
                           </th>
                         </tr>
                       </thead>
@@ -1530,8 +1717,31 @@ function SupplierFactors() {
                                     [product.key]: event.target.value,
                                   }))
                                 }
-                                placeholder="أدخل المعامل"
-                                className="mx-auto block w-40 rounded-lg border border-slate-200 px-3 py-2 text-center outline-none focus:border-orange-400 focus:ring-2 focus:ring-orange-100"
+                                placeholder="المعامل"
+                                className="mx-auto block w-40 rounded-lg border border-blue-200 px-3 py-2 text-center outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-100"
+                              />
+                            </td>
+
+                            <td className="p-3">
+                              <input
+                                type="number"
+                                min="0"
+                                step="0.0001"
+                                required
+                                value={
+                                  productAdditionalAmountInputs[product.key] ??
+                                  "0"
+                                }
+                                onChange={(event) =>
+                                  setProductAdditionalAmountInputs(
+                                    (previous) => ({
+                                      ...previous,
+                                      [product.key]: event.target.value,
+                                    }),
+                                  )
+                                }
+                                placeholder="0"
+                                className="mx-auto block w-40 rounded-lg border border-orange-200 px-3 py-2 text-center outline-none focus:border-orange-400 focus:ring-2 focus:ring-orange-100"
                               />
                             </td>
                           </tr>
@@ -1549,7 +1759,7 @@ function SupplierFactors() {
                   >
                     {configurationSaving
                       ? "جارٍ الحفظ..."
-                      : "حفظ معاملات المنتجات"}
+                      : "حفظ معاملات ومبالغ المنتجات"}
                   </button>
 
                   <button
@@ -1557,6 +1767,7 @@ function SupplierFactors() {
                     onClick={() => {
                       setConfigurationTarget(null);
                       setProductFactorInputs({});
+                      setProductAdditionalAmountInputs({});
                     }}
                     className={`${actionButtonClass} border border-slate-200 bg-white text-slate-700 hover:bg-slate-50`}
                   >
@@ -1571,7 +1782,7 @@ function SupplierFactors() {
           <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
             <SectionTitle
               title="معاملات الموردين والمنتجات"
-              description="ابحث عن مورد أو اعرض جميع الموردين والمنتجات المرتبطة بهم."
+              description="اضغط على قيمة المنتج أو الفرع لتعديل المعامل والمبلغ الإضافي."
             >
               <div className="flex flex-wrap gap-2">
                 <button
@@ -1724,17 +1935,17 @@ function SupplierFactors() {
                     </div>
 
                     {supplier.period && (
-                      <div className="flex flex-wrap items-center gap-4 border-b border-slate-200 bg-orange-50/60 px-4 py-3 text-sm">
+                      <div className="flex flex-wrap items-center gap-4 border-b border-slate-200 bg-slate-50 px-4 py-3 text-sm">
                         <span className="font-semibold text-slate-700">
-                          المبلغ الإضافي للمورد:
+                          المبلغ الإضافي القديم للمورد:
                         </span>
 
-                        <span className="font-bold text-orange-700">
+                        <span className="font-bold text-slate-700">
                           {formatNumber(supplier.period.additionalAmount)} جنيه
                         </span>
 
                         <span className="text-xs text-slate-500">
-                          يُضاف إلى سعر البورصة قبل تطبيق معامل المورد.
+                          محفوظ على مستوى الفترة، ومنفصل عن مبالغ المنتجات.
                         </span>
                       </div>
                     )}
@@ -1764,19 +1975,23 @@ function SupplierFactors() {
                             <th
                               className={`${STICKY_HEADER_CLASSES.base} border-b border-l border-slate-200 bg-blue-50 p-3 text-center`}
                             >
-                              المعامل الأساسي
+                              القيم الأساسية
                             </th>
 
                             {branches.map((branch) => (
                               <th
                                 key={branch.id}
-                                className="sticky top-0 z-40 min-w-28.75 border-b border-l border-slate-200 bg-slate-100 p-3 text-center"
+                                className="sticky top-0 z-40 min-w-36 border-b border-l border-slate-200 bg-slate-100 p-3 text-center"
                                 title={branch.englishName || ""}
                               >
                                 <div className="font-bold">{branch.name}</div>
 
                                 <div className="mt-1 text-[10px] text-slate-400">
                                   {branch.id}
+                                </div>
+
+                                <div className="mt-1 text-[9px] text-slate-400">
+                                  معامل / مبلغ إضافي
                                 </div>
                               </th>
                             ))}
@@ -1878,7 +2093,10 @@ function SupplierFactors() {
 
                         <span>
                           تعديلات الفروع:{" "}
-                          {countOverrides(supplier.period?.overrides)}
+                          {countOverrides(
+                            supplier.period?.overrides,
+                            supplier.period?.additionalAmountOverrides,
+                          )}
                         </span>
                       </div>
 
@@ -1909,7 +2127,7 @@ function SupplierFactors() {
             <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
               <SectionTitle
                 title="سجل الفترات التاريخية"
-                description="عرض الفترات السابقة لكل مورد ومعاملات المنتجات المسجلة خلالها."
+                description="عرض الفترات السابقة ومعامل ومبلغ كل منتج وتعديلات الفروع المسجلة خلالها."
               />
 
               <form
@@ -1950,7 +2168,9 @@ function SupplierFactors() {
                         <th className="p-3 text-right">المورد</th>
                         <th className="p-3 text-right">بداية الفترة</th>
                         <th className="p-3 text-right">نهاية الفترة</th>
-                        <th className="p-3 text-center">المبلغ الإضافي</th>
+                        <th className="p-3 text-center">
+                          مبلغ المورد القديم
+                        </th>
                         <th className="p-3 text-center">الحالة</th>
                         <th className="p-3 text-center">
                           المنتجات بمعامل
@@ -1991,7 +2211,7 @@ function SupplierFactors() {
                                   : "مفتوحة"}
                               </td>
 
-                              <td className="p-3 text-center font-semibold text-orange-700">
+                              <td className="p-3 text-center font-semibold text-slate-700">
                                 {formatNumber(period.additionalAmount)}
                               </td>
 
@@ -2010,7 +2230,10 @@ function SupplierFactors() {
                               </td>
 
                               <td className="p-3 text-center">
-                                {countOverrides(period.overrides)}
+                                {countOverrides(
+                                  period.overrides,
+                                  period.additionalAmountOverrides,
+                                )}
                               </td>
 
                               <td className="p-3 text-center">
@@ -2039,11 +2262,11 @@ function SupplierFactors() {
                               <td colSpan={8} className="p-3">
                                 <details>
                                   <summary className="cursor-pointer font-semibold text-slate-600">
-                                    عرض معاملات المنتجات في هذه الفترة
+                                    عرض معاملات ومبالغ المنتجات في هذه الفترة
                                   </summary>
 
                                   <div className="mt-3 overflow-x-auto rounded-lg border border-slate-200 bg-white">
-                                    <table className="w-full min-w-175 text-xs">
+                                    <table className="w-full min-w-225 text-xs">
                                       <thead className="bg-slate-100">
                                         <tr>
                                           <th className="p-3 text-right">
@@ -2056,6 +2279,9 @@ function SupplierFactors() {
                                             المعامل الأساسي
                                           </th>
                                           <th className="p-3 text-center">
+                                            المبلغ الإضافي الأساسي
+                                          </th>
+                                          <th className="p-3 text-center">
                                             عدد تعديلات الفروع
                                           </th>
                                         </tr>
@@ -2064,7 +2290,8 @@ function SupplierFactors() {
                                       <tbody>
                                         {historyProducts.map((product) => {
                                           const productKey =
-                                            product.key || product.id;
+                                            product.key ||
+                                            getStableProductKey(product);
 
                                           const productType =
                                             period.productTypes?.[productKey] ||
@@ -2094,14 +2321,27 @@ function SupplierFactors() {
                                                 )}
                                               </td>
 
+                                              <td className="p-3 text-center font-bold text-orange-700">
+                                                {formatNumber(
+                                                  period.productAdditionalAmounts?.[
+                                                    productKey
+                                                  ] ?? 0,
+                                                )}
+                                              </td>
+
                                               <td className="p-3 text-center">
-                                                {
-                                                  Object.keys(
+                                                {new Set([
+                                                  ...Object.keys(
                                                     period.overrides?.[
                                                       productKey
                                                     ] || {},
-                                                  ).length
-                                                }
+                                                  ),
+                                                  ...Object.keys(
+                                                    period.additionalAmountOverrides?.[
+                                                      productKey
+                                                    ] || {},
+                                                  ),
+                                                ]).size}
                                               </td>
                                             </tr>
                                           );
@@ -2110,7 +2350,7 @@ function SupplierFactors() {
                                         {!historyProducts.length && (
                                           <tr>
                                             <td
-                                              colSpan={4}
+                                              colSpan={5}
                                               className="p-4 text-center text-slate-400"
                                             >
                                               لا توجد تفاصيل منتجات محفوظة
@@ -2139,7 +2379,7 @@ function SupplierFactors() {
             <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
               <SectionTitle
                 title="سجل تكلفة المنتجات"
-                description="حساب التكلفة باستخدام سعر البورصة مضافًا إليه المبلغ الإضافي للمورد، ثم تطبيق أعلى معامل بين المعامل الأساسي وتعديلات الفروع."
+                description="عرض المبلغ الإضافي الأعلى والمعامل الأعلى كلٌ على حدة، وفقًا لحساب تكلفة المنتج."
               />
 
               <div className="mb-5 grid grid-cols-1 gap-3 md:grid-cols-3">
@@ -2195,7 +2435,9 @@ function SupplierFactors() {
                         <th className="p-3 text-center">النوع</th>
                         <th className="p-3 text-center">تاريخ البورصة</th>
                         <th className="p-3 text-center">سعر البورصة</th>
-                        <th className="p-3 text-center">المبلغ الإضافي</th>
+                        <th className="p-3 text-center">
+                          أعلى مبلغ إضافي
+                        </th>
                         <th className="p-3 text-center">مصدر السعر</th>
                         <th className="p-3 text-center">أعلى معامل</th>
                         <th className="p-3 text-center">التكلفة</th>
