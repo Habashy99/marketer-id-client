@@ -1,3 +1,4 @@
+
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 
@@ -70,6 +71,9 @@ export default function CoordinatorsManagement() {
   const [advertisingCompanyId, setAdvertisingCompanyId] = useState("");
   const [branch, setBranch] = useState("");
 
+  // Email discount filter
+  const [emailDiscount, setEmailDiscount] = useState("");
+
   // Applied filters
   const [appliedCompany, setAppliedCompany] = useState("");
   const [appliedAdvertisingCompanyId, setAppliedAdvertisingCompanyId] =
@@ -115,6 +119,10 @@ export default function CoordinatorsManagement() {
 
         if (filter) {
           params.set("filter", filter);
+        }
+
+        if (emailDiscount) {
+          params.set("emailDiscount", emailDiscount);
         }
 
         if (appliedCompany) {
@@ -168,6 +176,7 @@ export default function CoordinatorsManagement() {
       debouncedSearch,
       job,
       filter,
+      emailDiscount,
       appliedCompany,
       appliedAdvertisingCompanyId,
       appliedBranch,
@@ -307,24 +316,23 @@ export default function CoordinatorsManagement() {
 
   // Group coordinators and their exceptions.
   const coordinators = useMemo(() => groupCoordinators(rows), [rows]);
+
   // Prepare coordinator data for printing.
   const coordinatorForPrint = useMemo(() => {
     if (!coordinatorToPrint) return null;
 
-    const companyId =
-      coordinatorToPrint.advertising_company_id ??
-      coordinatorToPrint.company_id ??
-      coordinatorToPrint.company_name;
-
-    const company = advertisingCompanies.find(
-      (item) => String(item.id) === String(companyId),
-    );
-
     return {
       ...coordinatorToPrint,
-      company_name: company?.name ?? coordinatorToPrint.company_name ?? "",
+
+      // شركة الدعاية أولاً، ولو مش موجودة نعرض الشركة الأم.
+      company_name:
+        coordinatorToPrint.advertising_company_name ||
+        coordinatorToPrint.supplier_name ||
+        coordinatorToPrint.company_name ||
+        "",
     };
-  }, [coordinatorToPrint, advertisingCompanies]);
+  }, [coordinatorToPrint]);
+
   // Refresh all data.
   async function handleRefresh() {
     setError("");
@@ -363,6 +371,11 @@ export default function CoordinatorsManagement() {
     setPage(1);
   }
 
+  function handleEmailDiscountChange(value) {
+    setEmailDiscount(value);
+    setPage(1);
+  }
+
   function handleFilterCompany() {
     setAppliedCompany(company.trim());
     setPage(1);
@@ -393,6 +406,7 @@ export default function CoordinatorsManagement() {
 
     setJob("");
     setFilter("");
+    setEmailDiscount("");
 
     setCompany("");
     setAdvertisingCompanyId("");
@@ -612,6 +626,8 @@ export default function CoordinatorsManagement() {
           setJob={handleJobChange}
           filter={filter}
           setFilter={handleFilterChange}
+          emailDiscount={emailDiscount}
+          setEmailDiscount={handleEmailDiscountChange}
           company={company}
           setCompany={setCompany}
           onFilterCompany={handleFilterCompany}

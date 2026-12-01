@@ -42,7 +42,12 @@ const ELEMENT_TYPES = [
   { type: "photo", label: "الصورة", x: 30, y: 30 },
   { type: "name", label: "اسم الموظف", x: 220, y: 80 },
   { type: "company_name", label: "الشركة", x: 220, y: 145 },
-  { type: "date", label: "التاريخ", x: 220, y: 200 },
+  {
+    type: "id_expiry_date",
+    label: "تاريخ انتهاء البطاقة",
+    x: 220,
+    y: 200,
+  },
   { type: "code", label: "كود الموظف", x: 220, y: 245 },
   {
     type: "national_id_number",
@@ -50,19 +55,12 @@ const ELEMENT_TYPES = [
     x: 220,
     y: 290,
   },
-  {
-    type: "id_expiry_date",
-    label: "تاريخ انتهاء البطاقة",
-    x: 220,
-    y: 335,
-  },
   { type: "job", label: "الوظيفة", x: 220, y: 380 },
 ];
 
 const SAMPLE_VALUES = {
   name: "اسم الموظف",
   company_name: "جملة ماركت",
-  date: new Date().toLocaleDateString("en-CA"),
   code: "1001",
   national_id_number: "00000000000000",
   id_expiry_date: "2027-12-31",
@@ -100,14 +98,32 @@ const DEFAULT_TEMPLATE = {
   padding: { ...DEFAULT_PADDING },
   elements: [
     { ...createElement("photo"), width: 150, height: 180 },
-    { ...createElement("name"), width: 300, height: 50, fontSize: 24 },
+    {
+      ...createElement("name"),
+      width: 300,
+      height: 50,
+      fontSize: 24,
+    },
     {
       ...createElement("company_name"),
       width: 300,
       height: 40,
       fontSize: 20,
     },
-    { ...createElement("code"), width: 200, height: 35, fontSize: 18 },
+    {
+      ...createElement("id_expiry_date"),
+      x: 220,
+      y: 200,
+      width: 300,
+      height: 40,
+      fontSize: 20,
+    },
+    {
+      ...createElement("code"),
+      width: 200,
+      height: 35,
+      fontSize: 18,
+    },
   ],
 };
 
@@ -125,6 +141,63 @@ function cloneDefaultTemplate() {
 
 function getErrorMessage(error, fallback) {
   return error?.message || fallback;
+}
+
+/**
+ * توحيد عناصر التاريخ في التصميمات القديمة.
+ *
+ * إذا كان التصميم يحتوي على عنصر date وعنصر id_expiry_date:
+ * - نحتفظ بمكان عنصر date القديم.
+ * - نحوله إلى id_expiry_date.
+ * - نحذف عنصر id_expiry_date الإضافي.
+ *
+ * بذلك يظهر تاريخ واحد فقط في مكان التاريخ الأصلي.
+ */
+function normalizeDateElements(elements) {
+  if (!Array.isArray(elements)) return [];
+
+  const oldDateElement = elements.find(
+    (element) => element.type === "date",
+  );
+
+  if (oldDateElement) {
+    let usedDateElement = false;
+
+    return elements
+      .filter((element) => {
+        if (element.type === "id_expiry_date") {
+          return false;
+        }
+
+        if (element.type === "date") {
+          if (usedDateElement) return false;
+          usedDateElement = true;
+        }
+
+        return true;
+      })
+      .map((element) =>
+        element.type === "date"
+          ? {
+              ...element,
+              type: "id_expiry_date",
+              value: "",
+            }
+          : element,
+      );
+  }
+
+  // إذا لم يوجد عنصر date قديم، نحتفظ بعنصر انتهاء واحد فقط.
+  let expiryFound = false;
+
+  return elements.filter((element) => {
+    if (element.type !== "id_expiry_date") return true;
+
+    if (expiryFound) return false;
+
+    expiryFound = true;
+    return true;
+  });
 }
 
 function normalizeDesign(record) {
@@ -145,17 +218,29 @@ function normalizeDesign(record) {
   const canvas = design.canvas ?? {};
   const width = Number(canvas.width ?? design.width ?? 856);
   const height = Number(canvas.height ?? design.height ?? 540);
-  const elements = design.elements;
 
   if (
     !Number.isFinite(width) ||
     !Number.isFinite(height) ||
     width <= 0 ||
     height <= 0 ||
-    !Array.isArray(elements)
+    !Array.isArray(design.elements)
   ) {
     throw new Error("تصميم البطاقة لا يحتوي على بيانات صحيحة.");
   }
+
+  const normalizedElements = design.elements.map((element, index) => ({
+    ...element,
+    id: element.id ?? `saved-element-${index}`,
+    x: Number(element.x ?? 0),
+    y: Number(element.y ?? 0),
+    width: Number(element.width ?? 100),
+    height: Number(element.height ?? 30),
+    fontSize: Number(element.fontSize ?? 18),
+    color: element.color ?? "#000000",
+  }));
+
+  const finalElements = normalizeDateElements(normalizedElements);
 
   return {
     id:
@@ -174,30 +259,46 @@ function normalizeDesign(record) {
       },
       margins: design.margins ?? { ...DEFAULT_SPACING },
       padding: design.padding ?? { ...DEFAULT_PADDING },
-      elements: elements.map((element, index) => ({
-        ...element,
-        id: element.id ?? `saved-element-${index}`,
-        x: Number(element.x ?? 0),
-        y: Number(element.y ?? 0),
-        width: Number(element.width ?? 100),
-        height: Number(element.height ?? 30),
-        fontSize: Number(element.fontSize ?? 18),
-        color: element.color ?? "#000000",
-      })),
+      elements: finalElements,
     },
   };
+}
+
+/**
+ * تنسيق تاريخ انتهاء البطاقة.
+ * استخراج YYYY-MM-DD مباشرة لتجنب اختلاف التاريخ بسبب timezone.
+ *
+ * 2026-12-31T00:00:00.000Z
+ * النتيجة: 31/12/2026
+ */
+function formatExpiryDate(value) {
+  if (!value) return "";
+
+  const dateString = String(value).trim().slice(0, 10);
+  const match = dateString.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+
+  if (!match) return "";
+
+  const [, year, month, day] = match;
+
+  return `${day}/${month}/${year}`;
 }
 
 function getCoordinatorValue(coordinator, type) {
   const values = {
     name: coordinator?.name,
+
     company_name:
-      coordinator?.advertising_company_name || coordinator?.company_name,
+      coordinator?.advertising_company_name?.trim() ||
+      coordinator?.supplier_name?.trim() ||
+      "",
+
     code: coordinator?.code,
     job: coordinator?.job,
     national_id_number: coordinator?.national_id_number,
-    id_expiry_date: coordinator?.id_expiry_date,
-    date: new Date().toLocaleDateString("en-CA"),
+
+    // التاريخ الوحيد المستخدم على البطاقة.
+    id_expiry_date: formatExpiryDate(coordinator?.id_expiry_date),
   };
 
   return Object.prototype.hasOwnProperty.call(values, type)
@@ -253,7 +354,17 @@ function CardArtwork({ design, coordinator }) {
         const isPhoto = element.type === "photo";
         const value = getCoordinatorValue(coordinator, element.type);
 
-        const displayedValue = value !== "" ? value : (element.value ?? "");
+        /*
+         * الشركة وتاريخ انتهاء البطاقة لا يستخدمان القيمة التجريبية
+         * المحفوظة في التصميم عند عدم وجود بيانات حقيقية.
+         */
+        const displayedValue =
+          element.type === "company_name" ||
+          element.type === "id_expiry_date"
+            ? value
+            : value !== ""
+              ? value
+              : (element.value ?? "");
 
         return (
           <div
@@ -325,15 +436,12 @@ export default function CardTemplateSettings() {
   const navigate = useNavigate();
 
   const canCreateDesign = hasPermission(user, 2) || hasPermission(user, 5);
-
   const canDeleteDesign = hasPermission(user, 3) || hasPermission(user, 6);
-
   const canPrintCard = hasPermission(user, 24);
 
   const [canvasBackgroundImage, setCanvasBackgroundImage] = useState("");
 
   const [selectedSavedTemplateId, setSelectedSavedTemplateId] = useState("");
-
   const [savedTemplates, setSavedTemplates] = useState([]);
   const [templatesLoading, setTemplatesLoading] = useState(false);
   const [templatesError, setTemplatesError] = useState("");
@@ -460,7 +568,6 @@ export default function CardTemplateSettings() {
   }, []);
 
   // Uploading a background only updates this temporary state.
-  // It does not update template.width, template.height, or template.elements.
   const handleCanvasBackgroundUpload = useCallback((event) => {
     const file = event.target.files?.[0];
 
@@ -557,10 +664,13 @@ export default function CardTemplateSettings() {
 
     const design = savedTemplate.design;
 
-    const elements = (design.elements ?? []).map((element) => ({
-      ...element,
-      id: createId(),
-    }));
+    // توحيد عناصر التاريخ مع الاحتفاظ بمكان عنصر التاريخ القديم.
+    const elements = normalizeDateElements(
+      (design.elements ?? []).map((element) => ({
+        ...element,
+        id: createId(),
+      })),
+    );
 
     setTemplate({
       name: savedTemplate.name,
@@ -579,12 +689,12 @@ export default function CardTemplateSettings() {
     });
 
     setCanvasBackgroundImage("");
-
     setEditingTemplateId(savedTemplate.id);
     setSelectedSavedTemplateId(String(savedTemplate.id));
 
     setSelectedId(
-      elements.find((element) => element.type === "name")?.id ??
+      elements.find((element) => element.type === "id_expiry_date")?.id ??
+        elements.find((element) => element.type === "name")?.id ??
         elements[0]?.id ??
         "",
     );
@@ -624,7 +734,9 @@ export default function CardTemplateSettings() {
     } catch (err) {
       console.error("Load templates error:", err);
 
-      setTemplatesError(getErrorMessage(err, "تعذر تحميل التصميمات المحفوظة."));
+      setTemplatesError(
+        getErrorMessage(err, "تعذر تحميل التصميمات المحفوظة."),
+      );
 
       setSavedTemplates([]);
       throw err;
@@ -816,6 +928,14 @@ export default function CardTemplateSettings() {
         );
       }
 
+      console.log("Coordinator data for card:", {
+        code: coordinator.code,
+        company_name: coordinator.company_name,
+        supplier_name: coordinator.supplier_name,
+        advertising_company_name: coordinator.advertising_company_name,
+        id_expiry_date: coordinator.id_expiry_date,
+      });
+
       setPrintCoordinator(coordinator);
       setPrintStep("preview");
     } catch (err) {
@@ -855,7 +975,10 @@ export default function CardTemplateSettings() {
       }
 
       if (afterPrintHandlerRef.current) {
-        window.removeEventListener("afterprint", afterPrintHandlerRef.current);
+        window.removeEventListener(
+          "afterprint",
+          afterPrintHandlerRef.current,
+        );
         afterPrintHandlerRef.current = null;
       }
 
@@ -875,7 +998,10 @@ export default function CardTemplateSettings() {
       }
 
       if (afterPrintHandlerRef.current) {
-        window.removeEventListener("afterprint", afterPrintHandlerRef.current);
+        window.removeEventListener(
+          "afterprint",
+          afterPrintHandlerRef.current,
+        );
         afterPrintHandlerRef.current = null;
       }
 
@@ -964,13 +1090,8 @@ export default function CardTemplateSettings() {
           images.map(async (img) => {
             if (!img.complete) {
               await new Promise((resolve) => {
-                img.addEventListener("load", resolve, {
-                  once: true,
-                });
-
-                img.addEventListener("error", resolve, {
-                  once: true,
-                });
+                img.addEventListener("load", resolve, { once: true });
+                img.addEventListener("error", resolve, { once: true });
               });
             }
 
@@ -1090,9 +1211,11 @@ export default function CardTemplateSettings() {
     if (!canvasResize) return undefined;
 
     const handleMouseMove = (event) => {
-      const deltaX = (event.clientX - canvasResize.startX) / canvasResize.scale;
+      const deltaX =
+        (event.clientX - canvasResize.startX) / canvasResize.scale;
 
-      const deltaY = (event.clientY - canvasResize.startY) / canvasResize.scale;
+      const deltaY =
+        (event.clientY - canvasResize.startY) / canvasResize.scale;
 
       setTemplate((current) => {
         const width =
@@ -1144,7 +1267,12 @@ export default function CardTemplateSettings() {
   // Move selected element with keyboard.
   useEffect(() => {
     const handleKeyDown = (event) => {
-      const arrowKeys = ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"];
+      const arrowKeys = [
+        "ArrowLeft",
+        "ArrowRight",
+        "ArrowUp",
+        "ArrowDown",
+      ];
 
       if (
         !arrowKeys.includes(event.key) ||
@@ -1165,7 +1293,9 @@ export default function CardTemplateSettings() {
         return;
       }
 
-      if (!template.elements.some((e) => e.id === selectedId)) return;
+      if (!template.elements.some((element) => element.id === selectedId)) {
+        return;
+      }
 
       event.preventDefault();
 
@@ -1214,7 +1344,10 @@ export default function CardTemplateSettings() {
       }
 
       if (afterPrintHandlerRef.current) {
-        window.removeEventListener("afterprint", afterPrintHandlerRef.current);
+        window.removeEventListener(
+          "afterprint",
+          afterPrintHandlerRef.current,
+        );
       }
 
       document.getElementById("temporary-coordinator-print")?.remove();
@@ -1498,6 +1631,12 @@ export default function CardTemplateSettings() {
                       <p className="mt-1 text-sm text-slate-500">
                         التصميم: {selectedPrintTemplate.name}
                       </p>
+
+                      <p className="mt-1 text-sm text-slate-500">
+                        تاريخ انتهاء البطاقة:{" "}
+                        {formatExpiryDate(printCoordinator.id_expiry_date) ||
+                          "غير مسجل"}
+                      </p>
                     </div>
 
                     <button
@@ -1613,7 +1752,10 @@ export default function CardTemplateSettings() {
       >
         {printCoordinator && printDesign && (
           <div className="coordinator-print-card">
-            <CardArtwork design={printDesign} coordinator={printCoordinator} />
+            <CardArtwork
+              design={printDesign}
+              coordinator={printCoordinator}
+            />
           </div>
         )}
       </div>
