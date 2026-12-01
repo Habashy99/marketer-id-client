@@ -112,6 +112,14 @@ function inputValue(value, key) {
   return String(value);
 }
 
+function selectedValue(value) {
+  if (value && typeof value === "object") {
+    return value.value ?? "";
+  }
+
+  return value ?? "";
+}
+
 function getPhotoName(value) {
   if (!value) return "لا توجد صورة مرفوعة";
 
@@ -496,9 +504,14 @@ export default function CoordinatorDetailsModal({
   if (!coordinator) return null;
 
   function handleChange(key, value) {
+    const nextValue =
+      key === "company_name" || key === "advertising_company_id"
+        ? selectedValue(value)
+        : value;
+
     setForm((previous) => ({
       ...previous,
-      [key]: value,
+      [key]: nextValue,
     }));
   }
 
@@ -537,16 +550,8 @@ export default function CoordinatorDetailsModal({
       return;
     }
 
-    if (!form.company_name) {
-      setFormError("يرجى اختيار الشركة / المورد.");
-      return;
-    }
-
-    if (!form.branch) {
-      setFormError("يرجى اختيار الفرع.");
-      return;
-    }
-
+    // الشركة / المورد وشركة الدعاية حقول اختيارية.
+    // نرسل قيمة فارغة عند عدم الاختيار أو عند مسح الاختيار.
     const formData = new FormData();
 
     formData.append("id", String(coordinator.id));
@@ -558,6 +563,13 @@ export default function CoordinatorDetailsModal({
         formData.append(apiKey, String(value));
       }
     }
+
+    // تأكيد إرسال الحقلين حتى لو المستخدم سابهم فاضيين.
+    formData.set("companyName", String(selectedValue(form.company_name)).trim());
+    formData.set(
+      "advertisingCompanyId",
+      String(selectedValue(form.advertising_company_id)).trim(),
+    );
 
     for (const photo of PHOTO_FIELDS) {
       const file = photos[photo.key];
