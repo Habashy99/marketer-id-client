@@ -537,6 +537,11 @@ function ManufacturingCost() {
   const [poultryCatalog, setPoultryCatalog] = useState([]);
   const [isSaving, setIsSaving] = useState(false);
   const [searchedMaterials, setSearchedMaterials] = useState([]);
+  const [detailSearchedMaterials, setDetailSearchedMaterials] = useState([]);
+  const [catalogHasSearched, setCatalogHasSearched] = useState(false);
+  const [detailCatalogHasSearched, setDetailCatalogHasSearched] = useState(false);
+  const [isSearchingCatalog, setIsSearchingCatalog] = useState(false);
+  const [isSearchingDetailCatalog, setIsSearchingDetailCatalog] = useState(false);
   const [isHydrated, setIsHydrated] = useState(false);
   const [editingFormIngredientId, setEditingFormIngredientId] = useState(null);
   const exchanges = sharedData.exchanges || [];
@@ -633,6 +638,7 @@ function ManufacturingCost() {
   /* Database Catalog: SQL Server is the only source for ingredients. */
 
   const rawMaterials = searchedMaterials;
+  const detailRawMaterials = detailSearchedMaterials;
 
   const normalizeMaterialSearch = (value) =>
     String(value ?? "")
@@ -645,93 +651,70 @@ function ManufacturingCost() {
       .replace(/[ًٌٍَُِّْـ]/g, "")
       .replace(/\s+/g, " ");
 
-  useEffect(() => {
-    const keyword = catalogSearch.trim() || detailCatalogSearch.trim();
-    let active = true;
-
-    if (!keyword) {
-      if (!ingredientDraft.catalogId && !detailDraft.catalogId) {
-        setSearchedMaterials([]);
-      }
-      return () => {
-        active = false;
-      };
+  const searchMaterials = async (keyword, setResults, setHasSearched, setLoading) => {
+    const value = String(keyword ?? "").trim();
+    if (!value) {
+      setResults([]);
+      setHasSearched(false);
+      return;
     }
 
-    const timeoutId = setTimeout(async () => {
-      try {
-        const result = await requestData(
-          `manufacturing-cost/materials/search/${encodeURIComponent(keyword)}`,
-        );
-        if (!active) return;
-        if (result?.success === false) {
-          setSearchedMaterials([]);
-          return;
-        }
-
-        const rows =
-          result?.products || result?.data?.products || result?.data || [];
-        const productsFromDatabase = (Array.isArray(rows) ? rows : [])
-          .map((product) => {
-            const barcode = String(product.barcode || "").trim();
-            const itemean = String(product.itemean || "").trim();
-            const name = String(
-              product.name || product.product_name || "",
-            ).trim();
-            const id = barcode || `${itemean}:${product.unit ?? ""}`;
-            if (!id || !name) return null;
-            return {
-              ...product,
-              id,
-              barcode,
-              itemean,
-              code: String(product.code || itemean || barcode),
-              name,
-              unit: String(
-                product.unit_name || product.unitName || product.unit || "قطعة",
-              ).trim(),
-              // السعر يُقرأ من سجل الصنف في قاعدة البيانات فقط.
-              pricePerKg: getDatabaseMaterialPrice(product),
-              isPoultry: false,
-              suppliers: Array.isArray(product.suppliers)
-                ? product.suppliers
-                : [],
-              supplierIds: Array.isArray(product.supplierIds)
-                ? product.supplierIds
-                : [],
-            };
-          })
-          .filter(Boolean);
-        setSearchedMaterials(productsFromDatabase);
-      } catch (error) {
-        if (active) {
-          console.error("Ingredient database search failed:", error);
-          setSearchedMaterials([]);
-        }
+    setLoading(true);
+    setHasSearched(true);
+    try {
+      const result = await requestData(
+        `manufacturing-cost/materials/search/${encodeURIComponent(value)}`,
+      );
+      if (result?.success === false) {
+        setResults([]);
+        return;
       }
-    }, 300);
 
-    return () => {
-      active = false;
-      clearTimeout(timeoutId);
-    };
-  }, [
-    catalogSearch,
-    detailCatalogSearch,
-    ingredientDraft.catalogId,
-    detailDraft.catalogId,
-  ]);
+      const rows =
+        result?.products || result?.data?.products || result?.data || [];
+      const productsFromDatabase = (Array.isArray(rows) ? rows : [])
+        .map((product) => {
+          const barcode = String(product.barcode || "").trim();
+          const itemean = String(product.itemean || "").trim();
+          const name = String(product.name || product.product_name || "").trim();
+          const id = barcode || `${itemean}:${product.unit ?? ""}`;
+          if (!id || !name) return null;
+          return {
+            ...product,
+            id,
+            barcode,
+            itemean,
+            code: String(product.code || itemean || barcode),
+            name,
+            unit: String(
+              product.unit_name || product.unitName || product.unit || "قطعة",
+            ).trim(),
+            pricePerKg: getDatabaseMaterialPrice(product),
+            isPoultry: false,
+            suppliers: Array.isArray(product.suppliers) ? product.suppliers : [],
+            supplierIds: Array.isArray(product.supplierIds) ? product.supplierIds : [],
+          };
+        })
+        .filter(Boolean);
+      setResults(productsFromDatabase);
+    } catch (error) {
+      console.error("Ingredient database search failed:", error);
+      setResults([]);
+    } finally {
+      setLoading(false);
+    }
+  };
 
-const filteredCatalog = rawMaterials;
-const filteredDetailCatalog = rawMaterials;
+  const filteredCatalog = rawMaterials;
+  const filteredDetailCatalog = detailRawMaterials;
 
 // ثانيًا: تحديد الخامة المختارة
 const selectedDetailMaterial = useMemo(
   () =>
-    rawMaterials.find(
+    detailRawMaterials.find(
       (item) => String(item.id) === String(detailDraft.catalogId),
     ),
-  [detailDraft.catalogId, rawMaterials],
+  [detailDraft.catalogId, detailRawMaterials],
 );
   /* Supplier Helpers */
 
@@ -1008,6 +991,10 @@ const selectedDetailMaterial = useMemo(
     catalogKeyword,
     setCatalogKeyword,
     selectedDate,
+    onSearch,
+    hasSearched,
+    isSearching,
+    onQueryChange,
   ) => {
     const material =
   materialFromCatalog ||
@@ -1041,96 +1028,82 @@ const selectedDetailMaterial = useMemo(
             اختر الخامة
           </label>
 
-          <div className="relative">
-            <div className="relative">
-              <input
-                type="search"
-                value={catalogKeyword}
-                onChange={(event) => {
-                  const value = event.target.value;
-                  setCatalogKeyword(value);
-                  if (draft.catalogId) {
-                    setDraft((previous) => ({ ...previous, catalogId: "" }));
-                  }
-                }}
-                onKeyDown={(event) => {
-                  if (event.key === "Escape") setCatalogKeyword("");
-                  if (event.key === "Enter" && catalog.length === 1) {
-                    event.preventDefault();
-                    const selected = catalog[0];
-                    setDraft({
-                      ...createEmptyIngredientDraft(),
-                      ...getDraftForMaterial(selected),
-                      catalogId: String(selected.id),
-                    });
-                    setCatalogKeyword("");
-                  }
-                }}
-                placeholder="ابحث باسم الخامة أو الباركود..."
-                className={`${inputClass} pr-11`}
-                autoComplete="off"
-              />
-              <span className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 text-slate-400">
-                🔎
-              </span>
-            </div>
-
-            {catalogKeyword.trim() && (
-              <div className="mt-2 max-h-64 overflow-y-auto rounded-xl border border-slate-200 bg-white shadow-lg">
-                {catalog.length ? (
-                  catalog.slice(0, 50).map((item) => {
-                    const isSelected =
-                      String(draft.catalogId) === String(item.id);
-                    return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        onClick={() => {
-                          setDraft({
-                            ...createEmptyIngredientDraft(),
-                            ...getDraftForMaterial(item),
-                            selectedMaterial: item,
-                            catalogId: String(item.id),
-                          });
-                          setCatalogKeyword("");
-                        }}
-                        className={`flex w-full items-center justify-between gap-3 border-b border-slate-100 px-4 py-3 text-right text-sm last:border-b-0 hover:bg-orange-50 ${
-                          isSelected
-                            ? "bg-orange-50 text-orange-800"
-                            : "text-slate-700"
-                        }`}
-                      >
-                        <span className="min-w-0">
-                          <span className="block truncate font-bold">
-                            {item.name}
-                          </span>
-                          <span className="mt-1 block text-xs text-slate-500">
-                            الباركود:{" "}
-                            {item.barcode ||
-                              item.itemean ||
-                              item.code ||
-                              "غير متاح"}
-                          </span>
-                        </span>
-                        {isSelected && (
-                          <span className="shrink-0 text-orange-600">✓</span>
-                        )}
-                      </button>
-                    );
-                  })
-                ) : (
-                  <p className="px-4 py-5 text-center text-sm text-slate-500">
-                    لا توجد خامات مطابقة للاسم أو الباركود.
-                  </p>
-                )}
-                {catalog.length > 50 && (
-                  <p className="bg-slate-50 px-4 py-2 text-center text-xs text-slate-500">
-                    اكتب مزيدًا من الحروف لتضييق نتائج البحث.
-                  </p>
-                )}
-              </div>
-            )}
+          <div className="flex flex-col gap-2 sm:flex-row">
+            <input
+              type="text"
+              inputMode="numeric"
+              value={catalogKeyword}
+              onChange={(event) => {
+                setCatalogKeyword(event.target.value);
+                onQueryChange();
+                if (draft.catalogId) {
+                  setDraft((previous) => ({ ...previous, catalogId: "", selectedMaterial: null }));
+                }
+              }}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") {
+                  event.preventDefault();
+                  onSearch();
+                }
+              }}
+              placeholder="أدخل الباركود كاملًا..."
+              className={`${inputClass} flex-1`}
+              autoComplete="off"
+            />
+            <button
+              type="button"
+              onClick={onSearch}
+              disabled={isSearching || !catalogKeyword.trim()}
+              className="inline-flex min-w-28 items-center justify-center rounded-xl bg-slate-800 px-5 py-3 text-sm font-bold text-white transition hover:bg-slate-900 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {isSearching ? "جاري البحث..." : "بحث"}
+            </button>
           </div>
+
+          {hasSearched && (
+            <div className="mt-2 max-h-64 overflow-y-auto rounded-xl border border-slate-200 bg-white shadow-lg">
+              {catalog.length ? (
+                catalog.slice(0, 50).map((item) => {
+                  const isSelected = String(draft.catalogId) === String(item.id);
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => {
+                        setDraft({
+                          ...createEmptyIngredientDraft(),
+                          ...getDraftForMaterial(item),
+                          selectedMaterial: item,
+                          catalogId: String(item.id),
+                        });
+                        setCatalogKeyword("");
+                      }}
+                      className={`flex w-full items-center justify-between gap-3 border-b border-slate-100 px-4 py-3 text-right text-sm last:border-b-0 hover:bg-orange-50 ${
+                        isSelected ? "bg-orange-50 text-orange-800" : "text-slate-700"
+                      }`}
+                    >
+                      <span className="min-w-0">
+                        <span className="block truncate font-bold">{item.name}</span>
+                        <span className="mt-1 block text-xs text-slate-500">
+                          الباركود: {item.barcode || item.itemean || item.code || "غير متاح"}
+                        </span>
+                      </span>
+                      {isSelected && <span className="shrink-0 text-orange-600">✓</span>}
+                    </button>
+                  );
+                })
+              ) : (
+                <p className="px-4 py-5 text-center text-sm text-slate-500">
+                  لا توجد خامة مطابقة للباركود المدخل.
+                </p>
+              )}
+              {catalog.length > 50 && (
+                <p className="bg-slate-50 px-4 py-2 text-center text-xs text-slate-500">
+                  تم عرض أول 50 نتيجة.
+                </p>
+              )}
+            </div>
+          )}
 
           {material && (
             <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3">
@@ -1716,6 +1689,8 @@ const selectedDetailMaterial = useMemo(
     });
 
     setCatalogSearch("");
+    setSearchedMaterials([]);
+    setCatalogHasSearched(false);
   };
 
   const resetDetailDraft = () => {
@@ -1728,6 +1703,8 @@ const selectedDetailMaterial = useMemo(
 
     setEditingIngredientId(null);
     setDetailCatalogSearch("");
+    setDetailSearchedMaterials([]);
+    setDetailCatalogHasSearched(false);
   };
 
 
@@ -2559,6 +2536,8 @@ const editDetailIngredient = (item) => {
   });
 
   setDetailCatalogSearch("");
+  setDetailSearchedMaterials([]);
+  setDetailCatalogHasSearched(false);
 };
   const removeDetailIngredient = async (id) => {
     if (!window.confirm("هل تريد حذف هذا المكون من المنتج؟")) return;
@@ -2964,6 +2943,10 @@ const editDetailIngredient = (item) => {
                   catalogSearch,
                   setCatalogSearch,
                   costDate,
+                  () => searchMaterials(catalogSearch, setSearchedMaterials, setCatalogHasSearched, setIsSearchingCatalog),
+                  catalogHasSearched,
+                  isSearchingCatalog,
+                  () => { setSearchedMaterials([]); setCatalogHasSearched(false); },
                 )}
 
                 <button
@@ -3545,6 +3528,10 @@ const editDetailIngredient = (item) => {
                         detailCatalogSearch,
                         setDetailCatalogSearch,
                         selectedProduct.costDate || getTodayDate(),
+                        () => searchMaterials(detailCatalogSearch, setDetailSearchedMaterials, setDetailCatalogHasSearched, setIsSearchingDetailCatalog),
+                        detailCatalogHasSearched,
+                        isSearchingDetailCatalog,
+                        () => { setDetailSearchedMaterials([]); setDetailCatalogHasSearched(false); },
                       )}
 
                       <div className="mt-5 flex flex-wrap gap-3">
