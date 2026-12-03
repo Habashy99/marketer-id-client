@@ -42,16 +42,52 @@ const getActiveSupplierPeriod = (supplier, date) =>
       String(b.startDate).localeCompare(String(a.startDate)),
     )[0] || null;
 
-const getHighestSupplierFactor = ({ supplier, productId, date }) => {
+const getSupplierBranchCosts = ({ supplier, productId, date, supplierPrice }) => {
   const period = getActiveSupplierPeriod(supplier, date);
-  if (!period) return null;
-  const factors = [
-    period.productFactors?.[productId],
-    ...Object.values(period.overrides?.[productId] || {}),
-  ]
-    .map(Number)
-    .filter((value) => Number.isFinite(value) && value > 0);
-  return factors.length ? Math.max(...factors) : null;
+  if (!period) return { period: null, candidates: [] };
+
+  const baseFactor = Number(
+    period.baseFactors?.[productId] ?? period.productFactors?.[productId],
+  );
+  const baseAdditionalAmount = Number(
+    period.productAdditionalAmounts?.[productId] ?? 0,
+  );
+
+  const overrides = period.overrides?.[productId] || {};
+  const candidates = [];
+
+  const addCandidate = (branchId, factorValue, additionalValue) => {
+    const factor = Number(factorValue);
+    const additionalAmount = Number(additionalValue ?? 0);
+
+    if (!Number.isFinite(factor) || factor <= 0) return;
+    if (!Number.isFinite(additionalAmount)) return;
+
+    // الإضافة قد تكون سالبة؛ المهم أن تكون التكلفة النهائية موجبة.
+    const price = (Number(supplierPrice) + additionalAmount) * factor;
+    if (!Number.isFinite(price) || price <= 0) return;
+
+    candidates.push({
+      branchId: branchId == null ? null : String(branchId),
+      factor,
+      additionalAmount,
+      price,
+    });
+  };
+
+  // الإعداد الأساسي يمثل الفروع التي لا يوجد لها Override خاص.
+  addCandidate(null, baseFactor, baseAdditionalAmount);
+
+  for (const [branchId, override] of Object.entries(overrides)) {
+    addCandidate(
+      branchId,
+      override?.factor ?? baseFactor,
+      override?.additionalAmount ?? baseAdditionalAmount,
+    );
+  }
+
+  candidates.sort((a, b) => b.price - a.price);
+  return { period, candidates };
 };
 
 /* -------------------------------------------------------------------------- */
@@ -900,42 +936,29 @@ const selectedDetailMaterial = useMemo(
       }
 
       // أعلى معامل = معامل الصنف الأساسي أو أعلى override لأي فرع.
-      const highestFactor =
-        stockPrice?.highestFactor ??
-        getHighestSupplierFactor({
-          supplier,
-          productId: supplierProductId,
-          date: selectedDate,
-        });
+      // نحسب تكلفة كل فرع من زوج المعامل والإضافة الخاص به،
+      // ثم نحتفظ بأعلى تكلفة فعلية لهذا المورد.
+      const branchPricing = getSupplierBranchCosts({
+        supplier,
+        productId: supplierProductId,
+        date: selectedDate,
+        supplierPrice,
+      });
 
-      if (
-        !Number.isFinite(Number(highestFactor)) ||
-        Number(highestFactor) <= 0
-      ) {
-        return;
-      }
+      if (!branchPricing.candidates.length) return;
 
-      // المبلغ الإضافي يُضاف إلى سعر المورد أولاً، ثم يُضرب الناتج في المعامل.
-      // مثال: (64 + 0.75) * 1.5 = 97.125
-      const additionalAmount = Number(period.additionalAmount ?? 0);
-      const normalizedAdditionalAmount = Number.isFinite(additionalAmount)
-        ? additionalAmount
-        : 0;
-      const finalPrice =
-        (Number(supplierPrice) + normalizedAdditionalAmount) * highestFactor;
-
-      if (!Number.isFinite(finalPrice) || finalPrice <= 0) {
-        return;
-      }
+      const selectedBranch = branchPricing.candidates[0];
+      const periodForPricing = branchPricing.period;
 
       validCandidates.push({
         supplier,
         supplierId,
         supplierPrice: Number(supplierPrice),
-        additionalAmount: normalizedAdditionalAmount,
-        factor: highestFactor,
-        price: finalPrice,
-        period,
+        additionalAmount: selectedBranch.additionalAmount,
+        factor: selectedBranch.factor,
+        branchId: selectedBranch.branchId,
+        price: selectedBranch.price,
+        period: periodForPricing,
       });
     });
 
@@ -947,16 +970,8 @@ const selectedDetailMaterial = useMemo(
       };
     }
 
-    // اختيار المورد صاحب أعلى معامل.
-    // عند تساوي المعامل نختار الأعلى في السعر النهائي.
-
-    validCandidates.sort((a, b) => {
-      if (b.factor !== a.factor) {
-        return b.factor - a.factor;
-      }
-
-      return b.price - a.price;
-    });
+    // اختيار المورد صاحب أعلى تكلفة فعلية، وليس أعلى معامل فقط.
+    validCandidates.sort((a, b) => b.price - a.price);
 
     const selectedCandidate = validCandidates[0];
 
@@ -969,6 +984,7 @@ const selectedDetailMaterial = useMemo(
       supplierPrice: selectedCandidate.supplierPrice,
       additionalAmount: selectedCandidate.additionalAmount,
       factor: selectedCandidate.factor,
+      branchId: selectedCandidate.branchId,
 
       supplier: selectedCandidate.supplier,
       supplierId: selectedCandidate.supplierId,
