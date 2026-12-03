@@ -1534,32 +1534,6 @@ function SupplierFactors() {
 
                   <div>
                     <label className="mb-2 block text-sm font-semibold text-slate-700">
-                      المبلغ الإضافي القديم للمورد
-                    </label>
-
-                    <input
-                      type="number"
-                      min="0"
-                      step="0.0001"
-                      value={newPeriod.additionalAmount}
-                      onChange={(event) =>
-                        setNewPeriod((previous) => ({
-                          ...previous,
-                          additionalAmount: event.target.value,
-                        }))
-                      }
-                      placeholder="0"
-                      className={inputClass}
-                    />
-
-                    <p className="mt-1 text-xs text-slate-400">
-                      هذا الحقل محفوظ على مستوى الفترة فقط، وليس
-                      المبلغ الإضافي الخاص بكل منتج.
-                    </p>
-                  </div>
-
-                  <div>
-                    <label className="mb-2 block text-sm font-semibold text-slate-700">
                       ملف الفترة
                     </label>
 
