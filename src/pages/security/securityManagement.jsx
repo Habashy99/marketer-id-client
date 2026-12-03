@@ -23,6 +23,7 @@ const EMPTY_FORM = {
   // Person
   name: "",
   national_id_number: "",
+  guarantor_national_id_number: "",
   job: "عميل",
   area: "",
   governorate: "",
@@ -720,6 +721,8 @@ export default function SecurityManagement() {
 
       name: item.name || "",
       national_id_number: item.national_id_number || "",
+      guarantor_national_id_number:
+        item.guarantor_national_id_number ?? "",
       job: item.job || "عميل",
       area: item.area ?? item.region ?? item.district ?? "",
       governorate: item.governorate || "",
@@ -1202,6 +1205,9 @@ function buildPersonPayload() {
 
     national_id_number:
       form.national_id_number.trim(),
+
+    guarantor_national_id_number:
+      form.guarantor_national_id_number.trim() || null,
 
     job: editingRecord ? form.job : "عميل",
 
@@ -1762,6 +1768,7 @@ function buildPersonPayload() {
                   {[
                     "الاسم",
                     "الرقم القومي",
+                    "رقم قومي الضامن",
                     "الوظيفة",
                     "الشركة الأم",
                     "شركة الدعاية",
@@ -1791,7 +1798,7 @@ function buildPersonPayload() {
                 {loading ? (
                   <tr>
                     <td
-                      colSpan={17}
+                      colSpan={18}
                       className="py-10 text-center text-gray-500"
                     >
                       جاري تحميل السجلات...
@@ -1857,6 +1864,10 @@ function buildPersonPayload() {
 
                         <td className="whitespace-nowrap px-4 py-3 font-mono">
                           {item.national_id_number || "-"}
+                        </td>
+
+                        <td className="whitespace-pre-wrap px-4 py-3 font-mono">
+                          {item.guarantor_national_id_number || "-"}
                         </td>
 
                         <td className="px-4 py-3">{item.job || "-"}</td>
@@ -2413,6 +2424,22 @@ function buildPersonPayload() {
                           لا يمكن تغيير الرقم القومي أثناء التعديل.
                         </p>
                       )}
+                    </FormField>
+
+                    <FormField label="رقم قومي الضامن">
+                      <input
+                        type="text"
+                        name="guarantor_national_id_number"
+                        value={form.guarantor_national_id_number}
+                        onChange={handleChange}
+                        maxLength={50}
+                        inputMode="numeric"
+                        placeholder="أدخل رقم قومي الضامن (اختياري)"
+                        className="form-input"
+                      />
+                      <p className="mt-1 text-xs text-gray-500">
+                        يمكنك ترك الحقل فارغًا أو إدخال أكثر من رقم إذا لزم الأمر.
+                      </p>
                     </FormField>
 
                     <FormField label="الوظيفة" required>
