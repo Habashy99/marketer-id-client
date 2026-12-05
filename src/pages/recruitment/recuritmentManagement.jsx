@@ -1,4 +1,3 @@
-
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 
@@ -35,7 +34,11 @@ async function requestData(url, method = "GET", body) {
     options.body = JSON.stringify(body);
   }
 
-  const response = await fetch(`${baseUrl}/${url.replace(/^\/+/, "")}`, options);
+  const response = await fetch(
+    `${baseUrl}/${url.replace(/^\/+/, "")}`,
+    options,
+  );
+
   const data = await response.json().catch(() => ({}));
 
   if (!response.ok) {
@@ -76,6 +79,20 @@ function normalizeDigits(value) {
 
     return digit;
   });
+}
+
+function normalizeSecurityValue(value) {
+  return String(value ?? "")
+    .trim()
+    .toLowerCase()
+    .replace(/[\u064B-\u065F\u0670]/g, "")
+    .replace(/\u0640/g, "")
+    .replace(/[أإآ]/g, "ا")
+    .replace(/\s+/g, "");
+}
+
+function isNoObjection(value) {
+  return normalizeSecurityValue(value) === "لامانع";
 }
 
 function formatDate(value) {
@@ -252,11 +269,7 @@ export default function RecuritmentManagement() {
       const formData = new FormData();
       formData.append("file", file);
 
-      const data = await requestData(
-        "recuritment/check",
-        "POST",
-        formData,
-      );
+      const data = await requestData("recuritment/check", "POST", formData);
 
       setResults(Array.isArray(data.results) ? data.results : []);
       setSummary(data.summary || null);
@@ -369,7 +382,6 @@ export default function RecuritmentManagement() {
       <Header />
 
       <main className="mx-auto max-w-[1600px] space-y-6 p-4 md:p-6">
-
         {/* Page Header */}
 
         <section className="flex flex-wrap items-center justify-between gap-4">
@@ -397,19 +409,15 @@ export default function RecuritmentManagement() {
         {/* ================================================================ */}
 
         <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-
           <div className="border-b border-slate-200 bg-slate-800 p-5 text-white">
-            <h2 className="text-lg font-bold">
-              البحث في سجلات الأمن
-            </h2>
+            <h2 className="text-lg font-bold">البحث في سجلات الأمن</h2>
 
             <p className="mt-1 text-sm text-slate-300">
-              أدخل الرقم القومي لمعرفة ما إذا كان للشخص سجل أمني والاطلاع على تفاصيله
+              أدخل الرقم القومي لمعرفة الموقف الأمني والاطلاع على تفاصيل السجل
             </p>
           </div>
 
           <div className="space-y-5 p-5">
-
             <form
               onSubmit={handleSecuritySearch}
               className="flex flex-col gap-3 md:flex-row md:items-end"
@@ -456,10 +464,7 @@ export default function RecuritmentManagement() {
               </div>
             )}
 
-            {securityResult && (
-              <SecuritySearchResult data={securityResult} />
-            )}
-
+            {securityResult && <SecuritySearchResult data={securityResult} />}
           </div>
         </section>
 
@@ -468,7 +473,6 @@ export default function RecuritmentManagement() {
         {/* ================================================================ */}
 
         <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-
           <div className="mb-5">
             <h2 className="text-lg font-bold text-slate-900">
               رفع وفحص ملف Excel
@@ -517,7 +521,8 @@ export default function RecuritmentManagement() {
 
           <div className="mt-4 rounded-xl bg-blue-50 p-4 text-sm leading-7 text-blue-800">
             <strong>ملاحظة:</strong> يتم رفع الملف مرة واحدة فقط. بعد انتهاء
-            الفحص ستظهر النتائج هنا، ويمكنك تنزيل ملف Excel الناتج دون إعادة رفع الملف.
+            الفحص ستظهر النتائج هنا، ويمكنك تنزيل ملف Excel الناتج دون إعادة رفع
+            الملف.
           </div>
         </section>
 
@@ -545,17 +550,9 @@ export default function RecuritmentManagement() {
               color="slate"
             />
 
-            <SummaryCard
-              title="مقبول"
-              value={summary.accepted}
-              color="green"
-            />
+            <SummaryCard title="مقبول" value={summary.accepted} color="green" />
 
-            <SummaryCard
-              title="مرفوض"
-              value={summary.rejected}
-              color="red"
-            />
+            <SummaryCard title="مرفوض" value={summary.rejected} color="red" />
 
             <SummaryCard
               title="رقم قومي غير صحيح"
@@ -571,7 +568,6 @@ export default function RecuritmentManagement() {
 
         {results.length > 0 && (
           <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 p-5">
               <div>
                 <h2 className="text-lg font-bold text-slate-900">
@@ -688,8 +684,8 @@ export default function RecuritmentManagement() {
               <div className="flex flex-col gap-4 border-t border-slate-200 bg-slate-50 p-4 sm:flex-row sm:items-center sm:justify-between">
                 <p className="text-sm text-slate-600">
                   عرض <strong>{startIndex + 1}</strong> إلى{" "}
-                  <strong>{endIndex}</strong> من{" "}
-                  <strong>{totalResults}</strong> سجل
+                  <strong>{endIndex}</strong> من <strong>{totalResults}</strong>{" "}
+                  سجل
                 </p>
 
                 <div className="flex flex-wrap items-center justify-center gap-2">
@@ -769,7 +765,6 @@ export default function RecuritmentManagement() {
             </p>
           </section>
         )}
-
       </main>
     </div>
   );
@@ -782,7 +777,45 @@ export default function RecuritmentManagement() {
 function SecuritySearchResult({ data }) {
   const records = getArray(data.records);
 
-  if (!data.exists || records.length === 0) {
+  // الرقم غير موجود في سجلات الأمن.
+  const notExists = data.exists === false;
+
+  // الرقم موجود وكل الوقائع مسجلة بقيمة "لامانع".
+  const noObjection = data.exists === true && data.noObjection === true;
+
+  // حالة سليمة سواء لم يوجد سجل أو كانت كل الوقائع لا مانع.
+  const isSafe = notExists || noObjection;
+
+  const headerStyle = isSafe
+    ? "border-green-200 bg-green-50"
+    : "border-red-200 bg-red-50";
+
+  const iconStyle = isSafe
+    ? "bg-green-100 text-green-700"
+    : "bg-red-100 text-red-700";
+
+  const titleStyle = isSafe ? "text-green-800" : "text-red-800";
+
+  const descriptionStyle = isSafe ? "text-green-700" : "text-red-700";
+
+  const statusStyle = isSafe
+    ? "bg-green-100 text-green-800"
+    : "bg-red-100 text-red-800";
+
+  const title = notExists
+    ? "لا يوجد سجل أمني"
+    : noObjection
+      ? "سليم – لا مانع من التعيين"
+      : "يوجد سجل أمني يتطلب المراجعة";
+
+  const description = notExists
+    ? "الرقم القومي غير موجود ضمن سجلات الأمن."
+    : noObjection
+      ? `تم العثور على ${records.length} سجل، وجميع الوقائع المسجلة تفيد بأنه لا مانع من التعيين.`
+      : data.message ||
+        `تم العثور على ${records.length} سجل مرتبط بالرقم القومي، ويتطلب مراجعة أمنية.`;
+
+  if (!data.exists) {
     return (
       <div className="rounded-2xl border border-green-200 bg-green-50 p-6">
         <div className="flex items-center gap-3">
@@ -791,14 +824,18 @@ function SecuritySearchResult({ data }) {
           </span>
 
           <div>
-            <h3 className="font-extrabold text-green-800">
-              لا يوجد سجل أمني
-            </h3>
+            <h3 className="font-extrabold text-green-800">لا يوجد سجل أمني</h3>
 
             <p className="mt-1 text-sm text-green-700">
-              الرقم القومي غير موجود ضمن سجلات الأمن.
+              {data.message || "الرقم القومي غير موجود ضمن سجلات الأمن."}
             </p>
           </div>
+        </div>
+
+        <div className="mt-4">
+          <span className="inline-flex rounded-full bg-green-100 px-4 py-2 text-sm font-bold text-green-800">
+            لا مانع من التعيين
+          </span>
         </div>
       </div>
     );
@@ -806,42 +843,51 @@ function SecuritySearchResult({ data }) {
 
   return (
     <div className="space-y-5">
+      {/* Overall Security Status */}
 
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-red-200 bg-red-50 p-5">
+      <div
+        className={`flex flex-wrap items-center justify-between gap-3 rounded-2xl border p-5 ${headerStyle}`}
+      >
         <div className="flex items-center gap-3">
-          <span className="flex h-11 w-11 items-center justify-center rounded-full bg-red-100 text-xl text-red-700">
-            !
+          <span
+            className={`flex h-11 w-11 items-center justify-center rounded-full text-xl ${iconStyle}`}
+          >
+            {isSafe ? "✓" : "!"}
           </span>
 
           <div>
-            <h3 className="font-extrabold text-red-800">
-              يوجد سجل في سجلات الأمن
-            </h3>
+            <h3 className={`font-extrabold ${titleStyle}`}>{title}</h3>
 
-            <p className="mt-1 text-sm text-red-700">
-              تم العثور على {records.length} سجل مرتبط بالرقم القومي.
-            </p>
+            <p className={`mt-1 text-sm ${descriptionStyle}`}>{description}</p>
           </div>
         </div>
 
-        <span className="rounded-full bg-red-100 px-4 py-2 text-sm font-bold text-red-800">
-          يتطلب مراجعة أمنية
+        <span
+          className={`rounded-full px-4 py-2 text-sm font-bold ${statusStyle}`}
+        >
+          {isSafe ? "لا مانع من التعيين" : "يتطلب مراجعة أمنية"}
         </span>
       </div>
 
-      {records.map((person, index) => (
-        <SecurityPersonCard
-          key={person.id ?? index}
-          person={person}
-          index={index}
-        />
-      ))}
+      {/* Security Records */}
+
+      {records.length > 0 ? (
+        records.map((person, index) => (
+          <SecurityPersonCard
+            key={person.id ?? index}
+            person={person}
+            index={index}
+          />
+        ))
+      ) : (
+        <EmptySection text="لا توجد تفاصيل سجلات لعرضها." />
+      )}
     </div>
   );
 }
 
 /* -------------------------------------------------------------------------- */
-/* Security Person Card                                                        */
+/* Security Person Card                                                       */
 /* -------------------------------------------------------------------------- */
 
 function SecurityPersonCard({ person, index }) {
@@ -849,9 +895,14 @@ function SecurityPersonCard({ person, index }) {
   const statusHistory = getArray(person.statusHistory);
   const permits = getArray(person.permits);
 
+  const personSafe = person.noObjection === true;
+
+  const personStatusStyle = personSafe
+    ? "border-green-200 bg-green-50 text-green-800"
+    : "border-red-200 bg-red-50 text-red-700";
+
   return (
     <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-slate-50 p-5">
         <div>
           <p className="text-xs font-semibold text-slate-500">
@@ -863,13 +914,22 @@ function SecurityPersonCard({ person, index }) {
           </h3>
         </div>
 
-        <span className="rounded-full border border-red-200 bg-red-50 px-4 py-2 text-sm font-bold text-red-700">
-          {formatValue(person.security_situation)}
-        </span>
+        <div className="flex flex-wrap items-center gap-2">
+          <span
+            className={`rounded-full border px-4 py-2 text-sm font-bold ${personStatusStyle}`}
+          >
+            {personSafe ? "لا مانع من التعيين" : "يتطلب مراجعة أمنية"}
+          </span>
+
+          {person.security_situation && (
+            <span className="rounded-full border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-700">
+              {formatValue(person.security_situation)}
+            </span>
+          )}
+        </div>
       </div>
 
       <div className="space-y-6 p-5">
-
         {/* Basic Information */}
 
         <div>
@@ -877,23 +937,50 @@ function SecurityPersonCard({ person, index }) {
 
           <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
             <InfoItem label="الاسم" value={person.name} />
+
             <InfoItem label="الرقم القومي" value={person.national_id_number} />
+
             <InfoItem label="الوظيفة" value={person.job} />
-            <InfoItem label="تاريخ الميلاد" value={formatDate(person.birth_date)} />
+
+            <InfoItem
+              label="تاريخ الميلاد"
+              value={formatDate(person.birth_date)}
+            />
+
             <InfoItem label="محل الميلاد" value={person.birth_place} />
+
             <InfoItem label="نوع الملف" value={person.file_type} />
-            <InfoItem label="الشركة" value={person.company_display_name || person.company_name || person.advertising_company_name} />
-            <InfoItem label="الفرع" value={person.branch_name || person.branch} />
+
+            <InfoItem
+              label="الشركة"
+              value={
+                person.company_display_name ||
+                person.company_name ||
+                person.advertising_company_name
+              }
+            />
+
+            <InfoItem
+              label="الفرع"
+              value={person.branch_name || person.branch}
+            />
+
             <InfoItem label="المحافظة" value={person.governorate} />
-            <InfoItem label="تاريخ تسجيل السجل" value={formatDateTime(person.created_at)} />
-            <InfoItem label="آخر تحديث" value={formatDateTime(person.updated_at)} />
+
+            <InfoItem
+              label="تاريخ تسجيل السجل"
+              value={formatDateTime(person.created_at)}
+            />
+
+            <InfoItem
+              label="آخر تحديث"
+              value={formatDateTime(person.updated_at)}
+            />
           </div>
 
           {person.notes && (
             <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-4">
-              <p className="text-xs font-bold text-amber-800">
-                ملاحظات السجل
-              </p>
+              <p className="text-xs font-bold text-amber-800">ملاحظات السجل</p>
 
               <p className="mt-2 whitespace-pre-wrap text-sm leading-7 text-amber-900">
                 {person.notes}
@@ -905,60 +992,79 @@ function SecurityPersonCard({ person, index }) {
         {/* Incidents */}
 
         <div>
-          <SectionTitle
-            title="الوقائع والمخالفات"
-            count={incidents.length}
-          />
+          <SectionTitle title="الوقائع والمخالفات" count={incidents.length} />
 
           {incidents.length === 0 ? (
             <EmptySection text="لا توجد وقائع مسجلة لهذا الشخص." />
           ) : (
             <div className="mt-3 space-y-3">
-              {incidents.map((incident, incidentIndex) => (
-                <div
-                  key={incident.id ?? incidentIndex}
-                  className="rounded-xl border border-red-200 bg-red-50/60 p-4"
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <h4 className="font-bold text-red-800">
-                      واقعة رقم {incidentIndex + 1}
-                    </h4>
+              {incidents.map((incident, incidentIndex) => {
+                const incidentSafe = isNoObjection(incident.stolen_goods);
 
-                    <span className="text-xs font-semibold text-slate-500">
-                      {formatDate(incident.incident_date)}
-                    </span>
+                const incidentBorder = incidentSafe
+                  ? "border-green-200 bg-green-50/60"
+                  : "border-red-200 bg-red-50/60";
+
+                const incidentTitle = incidentSafe
+                  ? "text-green-800"
+                  : "text-red-800";
+
+                const incidentBadge = incidentSafe
+                  ? "bg-green-100 text-green-800"
+                  : "bg-red-100 text-red-800";
+
+                return (
+                  <div
+                    key={incident.id ?? incidentIndex}
+                    className={`rounded-xl border p-4 ${incidentBorder}`}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h4 className={`font-bold ${incidentTitle}`}>
+                        واقعة رقم {incidentIndex + 1}
+                      </h4>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-xs font-semibold text-slate-500">
+                          {formatDate(incident.incident_date)}
+                        </span>
+
+                        <span
+                          className={`rounded-full px-3 py-1 text-xs font-bold ${incidentBadge}`}
+                        >
+                          {incidentSafe ? "لا مانع" : "يتطلب مراجعة"}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      <InfoItem label="الفرع" value={incident.branch} />
+
+                      <InfoItem
+                        label="قيمة المسروقات"
+                        value={
+                          incident.stolen_goods_value != null &&
+                          incident.stolen_goods_value !== ""
+                            ? `${incident.stolen_goods_value} جنيه`
+                            : "-"
+                        }
+                      />
+                    </div>
+
+                    <div className="mt-3">
+                      <InfoItem
+                        label="المسروقات / الموقف"
+                        value={incident.stolen_goods}
+                      />
+                    </div>
+
+                    {incident.notes && (
+                      <p className="mt-3 whitespace-pre-wrap text-sm leading-7 text-slate-700">
+                        {incident.notes}
+                      </p>
+                    )}
                   </div>
-
-                  <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
-                    <InfoItem
-                      label="الفرع"
-                      value={incident.branch}
-                    />
-
-                    <InfoItem
-                      label="قيمة المسروقات"
-                      value={
-                        incident.stolen_goods_value != null
-                          ? `${incident.stolen_goods_value} جنيه`
-                          : "-"
-                      }
-                    />
-                  </div>
-
-                  <div className="mt-3">
-                    <InfoItem
-                      label="المسروقات"
-                      value={incident.stolen_goods}
-                    />
-                  </div>
-
-                  {incident.notes && (
-                    <p className="mt-3 whitespace-pre-wrap text-sm leading-7 text-slate-700">
-                      {incident.notes}
-                    </p>
-                  )}
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>
@@ -981,15 +1087,19 @@ function SecurityPersonCard({ person, index }) {
                     <th className="whitespace-nowrap px-4 py-3 text-center">
                       الحالة السابقة
                     </th>
+
                     <th className="whitespace-nowrap px-4 py-3 text-center">
                       الحالة الجديدة
                     </th>
+
                     <th className="min-w-56 px-4 py-3 text-center">
                       سبب التغيير
                     </th>
+
                     <th className="whitespace-nowrap px-4 py-3 text-center">
                       تاريخ التغيير
                     </th>
+
                     <th className="whitespace-nowrap px-4 py-3 text-center">
                       المستخدم
                     </th>
@@ -1032,10 +1142,7 @@ function SecurityPersonCard({ person, index }) {
         {/* Permits */}
 
         <div>
-          <SectionTitle
-            title="التصاريح"
-            count={permits.length}
-          />
+          <SectionTitle title="التصاريح" count={permits.length} />
 
           {permits.length === 0 ? (
             <EmptySection text="لا توجد تصاريح مسجلة لهذا الشخص." />
@@ -1052,8 +1159,13 @@ function SecurityPersonCard({ person, index }) {
 
                   <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
                     <InfoItem label="الشركة" value={permit.company_name} />
+
                     <InfoItem label="الفرع" value={permit.branch} />
-                    <InfoItem label="تاريخ الإصدار" value={formatDate(permit.issue_date)} />
+
+                    <InfoItem
+                      label="تاريخ الإصدار"
+                      value={formatDate(permit.issue_date)}
+                    />
                   </div>
 
                   {permit.notes && (
@@ -1066,7 +1178,6 @@ function SecurityPersonCard({ person, index }) {
             </div>
           )}
         </div>
-
       </div>
     </section>
   );
@@ -1079,9 +1190,7 @@ function SecurityPersonCard({ person, index }) {
 function SectionTitle({ title, count }) {
   return (
     <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 pb-3">
-      <h4 className="font-extrabold text-slate-800">
-        {title}
-      </h4>
+      <h4 className="font-extrabold text-slate-800">{title}</h4>
 
       {count !== undefined && (
         <span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-bold text-slate-600">
@@ -1095,9 +1204,7 @@ function SectionTitle({ title, count }) {
 function InfoItem({ label, value }) {
   return (
     <div className="min-w-0 rounded-xl border border-slate-100 bg-slate-50 p-3">
-      <p className="text-xs font-semibold text-slate-500">
-        {label}
-      </p>
+      <p className="text-xs font-semibold text-slate-500">{label}</p>
 
       <p className="mt-1 wrap-break-word text-sm font-bold leading-6 text-slate-800">
         {formatValue(value)}
@@ -1129,9 +1236,8 @@ function SummaryCard({ title, value, color }) {
   return (
     <div className={`rounded-2xl border p-5 shadow-sm ${colors[color]}`}>
       <p className="text-sm font-semibold opacity-80">{title}</p>
-      <p className="mt-3 text-3xl font-extrabold tabular-nums">
-        {value ?? 0}
-      </p>
+
+      <p className="mt-3 text-3xl font-extrabold tabular-nums">{value ?? 0}</p>
     </div>
   );
 }
