@@ -633,6 +633,23 @@ export default function CreateCoordinatorModal({
                                                 </div>
                                             )}
 
+                                        {/* New national ID - not registered in security */}
+                                        {securityCheck &&
+                                            securityCheck.success &&
+                                            !securityCheck.exists &&
+                                            !securityCheck.error && (
+                                                <div className="mt-2 rounded-lg border border-green-300 bg-green-50 p-3 text-sm text-green-800">
+                                                    <p className="font-bold">
+                                                        رقم قومي جديد، غير مسجل في إدارة الأمن.
+                                                    </p>
+
+                                                    <p className="mt-1">
+                                                        الحالة الأمنية:{" "}
+                                                        <strong>سليم</strong>
+                                                    </p>
+                                                </div>
+                                            )}
+
                                         {securityCheck?.error && (
                                             <p className="mt-2 text-sm text-red-600">
                                                 {securityCheck.error}
@@ -883,10 +900,10 @@ export default function CreateCoordinatorModal({
                         <button
                             type="submit"
                             disabled={
-   saving ||
-    checkingSecurity ||
-    Boolean(pendingPhoto) ||
-    Boolean(securityCheck?.blocked)
+                                saving ||
+                                checkingSecurity ||
+                                Boolean(pendingPhoto) ||
+                                Boolean(securityCheck?.blocked)
                             }
                             className="rounded-lg bg-orange-600 px-5 py-2.5 text-white hover:bg-orange-700 disabled:opacity-50"
                         >

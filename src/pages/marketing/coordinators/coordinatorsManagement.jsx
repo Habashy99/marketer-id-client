@@ -562,7 +562,7 @@ export default function CoordinatorsManagement() {
     <div dir="rtl" className="min-h-screen bg-gray-100">
       <Header />
 
-      <main className="mx-auto max-w-[1800px] p-4 sm:p-6">
+      <main className="mx-auto max-w-[1900px] p-4 sm:p-6">
         <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
           <h1 className="text-2xl font-bold text-orange-700">
             إدارة المنسقين والمندوبين

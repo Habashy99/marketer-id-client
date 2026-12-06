@@ -104,8 +104,9 @@ function getNormalizedStatus(status) {
 }
 
 function getItemStatus(item) {
+  // الحالة الأساسية للشخص مصدرها security_situation
   return getNormalizedStatus(
-    item.security_status ?? item.security_situation ?? item.status,
+    item.security_situation ?? item.security_status ?? item.status,
   );
 }
 
@@ -217,6 +218,10 @@ function getRecordTitle(item) {
 /* -------------------------------------------------------------------------- */
 
 function normalizePersonRecord(person) {
+  const securitySituation = getNormalizedStatus(
+    person.security_situation ?? person.security_status,
+  );
+
   return {
     ...person,
 
@@ -224,8 +229,10 @@ function normalizePersonRecord(person) {
 
     record_type: "person",
 
-    security_status:
-      person.security_status ?? person.security_situation ?? "غير محدد",
+    // الحالة الأساسية للشخص، وليست حالة التصريح أو الواقعة
+    security_status: securitySituation,
+
+    security_situation: securitySituation,
 
     incidents: Array.isArray(person.incidents) ? person.incidents : [],
 
@@ -647,7 +654,13 @@ export default function SecurityManagement() {
       const data = await requestData(`security?${params.toString()}`);
 
       const records = Array.isArray(data.records) ? data.records : [];
+      const targetRecord = records.find(
+        (item) =>
+          String(item.id) === "37368" ||
+          String(item.national_id_number) === "28708280202744",
+      );
 
+      console.log("MAIN SECURITY RECORD:", targetRecord);
       setRows(
         records.map((item) => ({
           ...item,
@@ -721,8 +734,7 @@ export default function SecurityManagement() {
 
       name: item.name || "",
       national_id_number: item.national_id_number || "",
-      guarantor_national_id_number:
-        item.guarantor_national_id_number ?? "",
+      guarantor_national_id_number: item.guarantor_national_id_number ?? "",
       job: item.job || "عميل",
       area: item.area ?? item.region ?? item.district ?? "",
       governorate: item.governorate || "",
@@ -990,13 +1002,15 @@ export default function SecurityManagement() {
 
     const normalizedPerson = normalizePersonRecord(person);
 
-    const incidents = getRecordsArray(person.incidents).map((incident) =>
-      normalizeIncidentRecord(incident, normalizedPerson),
-    );
+    const personId = String(person.id);
 
-    const permits = getRecordsArray(person.permits).map((permit) =>
-      normalizePermitRecord(permit, normalizedPerson),
-    );
+    const incidents = getRecordsArray(person.incidents)
+      .filter((incident) => String(incident.security_person_id) === personId)
+      .map((incident) => normalizeIncidentRecord(incident, normalizedPerson));
+
+    const permits = getRecordsArray(person.permits)
+      .filter((permit) => String(permit.security_person_id) === personId)
+      .map((permit) => normalizePermitRecord(permit, normalizedPerson));
 
     return [normalizedPerson, ...incidents, ...permits];
   }
@@ -1199,35 +1213,32 @@ export default function SecurityManagement() {
   /* Payload Builders                                                         */
   /* ------------------------------------------------------------------------ */
 
-function buildPersonPayload() {
-  return {
-    name: form.name.trim(),
+  function buildPersonPayload() {
+    return {
+      name: form.name.trim(),
 
-    national_id_number:
-      form.national_id_number.trim(),
+      national_id_number: form.national_id_number.trim(),
 
-    guarantor_national_id_number:
-      form.guarantor_national_id_number.trim() || null,
+      guarantor_national_id_number:
+        form.guarantor_national_id_number.trim() || null,
 
-    job: editingRecord ? form.job : "عميل",
+      job: editingRecord ? form.job : "عميل",
 
-    area: form.area.trim() || null,
+      area: form.area.trim() || null,
 
-    governorate: form.governorate || null,
+      governorate: form.governorate || null,
 
-    file_type:
-      getNormalizedFileType(form.file_type) || null,
+      file_type: getNormalizedFileType(form.file_type) || null,
 
-    security_status:
-      getNormalizedStatus(form.security_status),
+      security_status: getNormalizedStatus(form.security_status),
 
-    notes: form.notes || null,
+      notes: form.notes || null,
 
-    birth_date: form.birth_date || null,
+      birth_date: form.birth_date || null,
 
-    birth_place: form.birth_place.trim() || null,
-  };
-}
+      birth_place: form.birth_place.trim() || null,
+    };
+  }
 
   function buildIncidentPayload() {
     return {
@@ -1585,13 +1596,13 @@ function buildPersonPayload() {
           </div>
 
           <div className="flex flex-wrap gap-2">
-<button
-  type="button"
-  onClick={() => navigate("/security")}
-  className="rounded-lg border border-gray-300 bg-white px-5 py-2.5 font-semibold text-gray-700 shadow-sm hover:bg-gray-50"
->
-  العودة لنظام الأمن
-</button>
+            <button
+              type="button"
+              onClick={() => navigate("/security")}
+              className="rounded-lg border border-gray-300 bg-white px-5 py-2.5 font-semibold text-gray-700 shadow-sm hover:bg-gray-50"
+            >
+              العودة لنظام الأمن
+            </button>
 
             {canViewSecurity && canEditSecurity && canCreateSecurity && (
               <button
@@ -2438,7 +2449,8 @@ function buildPersonPayload() {
                         className="form-input"
                       />
                       <p className="mt-1 text-xs text-gray-500">
-                        يمكنك ترك الحقل فارغًا أو إدخال أكثر من رقم إذا لزم الأمر.
+                        يمكنك ترك الحقل فارغًا أو إدخال أكثر من رقم إذا لزم
+                        الأمر.
                       </p>
                     </FormField>
 
@@ -2470,21 +2482,21 @@ function buildPersonPayload() {
                         name="area"
                         value={form.area || ""}
                         onChange={handleChange}
-                         placeholder="اسم المنطقة"
+                        placeholder="اسم المنطقة"
                         className="form-input"
                       />
                     </FormField>
 
-<FormField label="المحافظة">
-  <input
-    type="text"
-    name="governorate"
-    value={form.governorate}
-    onChange={handleChange}
-    className="form-input"
-    placeholder="اكتب المحافظة"
-  />
-</FormField>
+                    <FormField label="المحافظة">
+                      <input
+                        type="text"
+                        name="governorate"
+                        value={form.governorate}
+                        onChange={handleChange}
+                        className="form-input"
+                        placeholder="اكتب المحافظة"
+                      />
+                    </FormField>
 
                     <FormField label="نوع الملف" required>
                       <select
