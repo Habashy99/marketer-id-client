@@ -78,6 +78,24 @@ const getStableProductKey = (product) => {
   return `name:${normalizeText(product?.name)}`;
 };
 
+const normalizeCalculationMethod = (value) =>
+  value === "FACTOR_THEN_AMOUNT"
+    ? "FACTOR_THEN_AMOUNT"
+    : "AMOUNT_THEN_FACTOR";
+
+const getCalculationMethodLabel = (method) =>
+  normalizeCalculationMethod(method) === "FACTOR_THEN_AMOUNT"
+    ? "المعامل ثم المبلغ"
+    : "المبلغ ثم المعامل";
+
+const getCalculationMethod = (period, product) => {
+  const key = getStableProductKey(product);
+
+  return normalizeCalculationMethod(
+    period?.productCalculationMethods?.[key],
+  );
+};
+
 const normalizeProductSupplier = (supplier) => ({
   ...supplier,
   id: normalizeId(supplier.id),
@@ -107,6 +125,9 @@ const normalizeProductSupplier = (supplier) => ({
 
     // نوع البورصة لكل منتج.
     productTypes: period.productTypes || {},
+
+    // طريقة حساب التكلفة لكل منتج.
+    productCalculationMethods: period.productCalculationMethods || {},
 
     // معاملات الفروع.
     overrides: period.overrides || {},
@@ -298,6 +319,7 @@ function SupplierFactors() {
   const [selectedDate, setSelectedDate] = useState(TODAY);
   const [suppliers, setSuppliers] = useState([]);
   const [branches, setBranches] = useState([]);
+  const [marketExchange, setMarketExchange] = useState(null);
 
   const [dataLoading, setDataLoading] = useState(true);
   const [branchesLoading, setBranchesLoading] = useState(true);
@@ -327,6 +349,8 @@ function SupplierFactors() {
   const [productFactorInputs, setProductFactorInputs] = useState({});
   const [productAdditionalAmountInputs, setProductAdditionalAmountInputs] =
     useState({});
+  const [productCalculationMethodInputs, setProductCalculationMethodInputs] =
+    useState({});
   const [configurationSaving, setConfigurationSaving] = useState(false);
 
   const [historySupplier, setHistorySupplier] = useState("");
@@ -341,6 +365,9 @@ function SupplierFactors() {
   const [editingCell, setEditingCell] = useState(null);
   const [editingValue, setEditingValue] = useState("");
   const [editingAdditionalAmount, setEditingAdditionalAmount] = useState("");
+  const [editingCalculationMethod, setEditingCalculationMethod] = useState(
+    "AMOUNT_THEN_FACTOR",
+  );
   const [savingCell, setSavingCell] = useState(false);
 
   const inputClass =
@@ -364,7 +391,10 @@ function SupplierFactors() {
     setPageError("");
 
     try {
-      const response = await sendHttpReq("supplier-factors/");
+      const params = new URLSearchParams({ date: selectedDate });
+      const response = await sendHttpReq(
+        `supplier-factors/?${params.toString()}`,
+      );
 
       if (!response?.success) {
         throw new Error(
@@ -373,9 +403,11 @@ function SupplierFactors() {
       }
 
       setSuppliers((response.suppliers || []).map(normalizeProductSupplier));
+      setMarketExchange(response.marketExchange || null);
     } catch (error) {
       setPageError(error.message || "حدث خطأ أثناء تحميل البيانات");
       setSuppliers([]);
+      setMarketExchange(null);
     } finally {
       setDataLoading(false);
     }
@@ -448,6 +480,9 @@ function SupplierFactors() {
           priceSource: row.priceSource,
           highestFactor: row.highestFactor,
           cost: row.cost,
+          calculationMethod: normalizeCalculationMethod(
+            row.calculationMethod,
+          ),
         })),
       );
     } catch (error) {
@@ -460,6 +495,9 @@ function SupplierFactors() {
 
   useEffect(() => {
     loadSupplierFactors();
+  }, [selectedDate]);
+
+  useEffect(() => {
     loadBranches();
   }, []);
 
@@ -619,6 +657,57 @@ function SupplierFactors() {
 
     return getBaseAdditionalAmount(period, product);
   };
+
+  const getMarketPrice = (period, product) => {
+    const key = getStableProductKey(product);
+    const exchangeType = String(
+      period?.productTypes?.[key] || product?.type || "white",
+    ).toUpperCase();
+
+    const price =
+      exchangeType === "BALADI"
+        ? marketExchange?.baladiPrice
+        : marketExchange?.whitePrice;
+
+    if (price === null || price === undefined || price === "") return null;
+
+    const number = Number(price);
+    return Number.isFinite(number) ? number : null;
+  };
+
+  const calculateCellCost = ({
+    period,
+    product,
+    factor,
+    additionalAmount,
+    calculationMethod,
+  }) => {
+    const exchangePrice = getMarketPrice(period, product);
+    const multiplier = Number(factor);
+    const amount = Number(additionalAmount ?? 0);
+
+    if (
+      exchangePrice === null ||
+      factor === "" ||
+      factor === null ||
+      factor === undefined ||
+      !Number.isFinite(multiplier) ||
+      multiplier <= 0 ||
+      !Number.isFinite(amount)
+    ) {
+      return null;
+    }
+
+    const result =
+      normalizeCalculationMethod(calculationMethod) === "FACTOR_THEN_AMOUNT"
+        ? exchangePrice * multiplier + amount
+        : (exchangePrice + amount) * multiplier;
+
+    return Math.round((result + Number.EPSILON) * 10000) / 10000;
+  };
+
+  const formatCellCost = (value) =>
+    value === null || value === undefined ? "—" : formatNumber(value);
 
   const hasBranchOverride = (period, product, branch) => {
     if (!period || !product || !branch) return false;
@@ -817,6 +906,8 @@ function SupplierFactors() {
 
       setProductFactorInputs({});
       setProductAdditionalAmountInputs({});
+      setProductCalculationMethodInputs({});
+
       setSelectedDate(response.period.startDate);
       setSearchedSupplier("");
       setSearch("");
@@ -858,6 +949,7 @@ function SupplierFactors() {
 
     const initialFactors = {};
     const initialAdditionalAmounts = {};
+    const initialCalculationMethods = {};
 
     configurationProducts.forEach((product) => {
       const key = getStableProductKey(product);
@@ -867,10 +959,15 @@ function SupplierFactors() {
       initialAdditionalAmounts[key] = String(
         toAmount(configurationPeriod.productAdditionalAmounts?.[key], 0),
       );
+
+      initialCalculationMethods[key] = normalizeCalculationMethod(
+        configurationPeriod.productCalculationMethods?.[key],
+      );
     });
 
     setProductFactorInputs(initialFactors);
     setProductAdditionalAmountInputs(initialAdditionalAmounts);
+    setProductCalculationMethodInputs(initialCalculationMethods);
   }, [
     configurationTarget?.periodId,
     configurationPeriod?.id,
@@ -925,10 +1022,12 @@ function SupplierFactors() {
         showNotice(`أدخل معاملًا صحيحًا للمنتج: ${product.name}`);
         return;
       }
+
       if (!Number.isFinite(additionalAmount)) {
         showNotice(`أدخل مبلغًا إضافيًا صحيحًا للمنتج: ${product.name}`);
         return;
       }
+
       const type = getPeriodProductType(
         configurationPeriod,
         product,
@@ -939,6 +1038,9 @@ function SupplierFactors() {
         factor,
         additionalAmount,
         type,
+        calculationMethod: normalizeCalculationMethod(
+          productCalculationMethodInputs[key],
+        ),
       });
     }
 
@@ -960,6 +1062,7 @@ function SupplierFactors() {
       setConfigurationTarget(null);
       setProductFactorInputs({});
       setProductAdditionalAmountInputs({});
+      setProductCalculationMethodInputs({});
 
       showNotice(
         response.message || "تم حفظ معاملات المنتجات بنجاح",
@@ -992,12 +1095,15 @@ function SupplierFactors() {
     setEditingAdditionalAmount(
       String(getAdditionalAmount(period, product, branch) ?? 0),
     );
+
+    setEditingCalculationMethod(getCalculationMethod(period, product));
   };
 
   const cancelEditing = () => {
     setEditingCell(null);
     setEditingValue("");
     setEditingAdditionalAmount("");
+    setEditingCalculationMethod("AMOUNT_THEN_FACTOR");
   };
 
   const saveCell = async (supplier, period, product, branch = null) => {
@@ -1010,10 +1116,10 @@ function SupplierFactors() {
       return;
     }
 
-   if (!Number.isFinite(additionalAmount)) {
-  showNotice("أدخل مبلغًا إضافيًا صحيحًا");
-  return;
-}
+    if (!Number.isFinite(additionalAmount)) {
+      showNotice("أدخل مبلغًا إضافيًا صحيحًا");
+      return;
+    }
 
     if (!period?.id || !productId) {
       showNotice("بيانات الفترة أو المنتج غير صحيحة");
@@ -1041,7 +1147,12 @@ function SupplierFactors() {
         response = await sendHttpReq(
           `supplier-factors/periods/${period.id}/products/${productId}/factor`,
           "PUT",
-          payload,
+          {
+            ...payload,
+            calculationMethod: normalizeCalculationMethod(
+              editingCalculationMethod,
+            ),
+          },
         );
       }
 
@@ -1112,6 +1223,27 @@ function SupplierFactors() {
 
     const factorValue = getFactor(period, product, branch);
     const additionalAmountValue = getAdditionalAmount(period, product, branch);
+    const calculationMethod = getCalculationMethod(period, product);
+
+    const currentCost = calculateCellCost({
+      period,
+      product,
+      factor: factorValue,
+      additionalAmount: additionalAmountValue,
+      calculationMethod,
+    });
+
+    const previewCost = isEditing
+      ? calculateCellCost({
+          period,
+          product,
+          factor: editingValue,
+          additionalAmount: editingAdditionalAmount,
+          calculationMethod: branch
+            ? calculationMethod
+            : editingCalculationMethod,
+        })
+      : currentCost;
 
     const hasOverride = branch
       ? hasBranchOverride(period, product, branch)
@@ -1119,7 +1251,7 @@ function SupplierFactors() {
 
     if (isEditing) {
       return (
-        <div className="flex min-w-36 flex-col items-center gap-2">
+        <div className="flex min-w-40 flex-col items-center gap-2">
           <div className="w-full">
             <label className="mb-1 block text-[10px] font-semibold text-blue-700">
               المعامل
@@ -1132,6 +1264,7 @@ function SupplierFactors() {
               autoFocus
               value={editingValue}
               onChange={(event) => setEditingValue(event.target.value)}
+              onWheel={(event) => event.currentTarget.blur()}
               className="w-full rounded-lg border border-blue-300 px-2 py-1.5 text-center outline-none focus:ring-2 focus:ring-blue-100"
             />
           </div>
@@ -1143,15 +1276,52 @@ function SupplierFactors() {
 
             <input
               type="number"
-              min="0"
               step="0.0001"
               value={editingAdditionalAmount}
               onChange={(event) =>
                 setEditingAdditionalAmount(event.target.value)
               }
+              onWheel={(event) => event.currentTarget.blur()}
               className="w-full rounded-lg border border-orange-300 px-2 py-1.5 text-center outline-none focus:ring-2 focus:ring-orange-100"
             />
           </div>
+
+          <div className="w-full rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-center">
+            <div className="text-[10px] font-semibold text-emerald-700">
+              التكلفة المحسوبة
+            </div>
+            <div className="mt-1 text-base font-extrabold text-emerald-800">
+              {formatCellCost(previewCost)}
+            </div>
+            <div className="mt-1 text-[9px] text-emerald-600">
+              سعر البورصة: {formatCellCost(getMarketPrice(period, product))}
+            </div>
+          </div>
+
+          {!branch && (
+            <div className="w-full">
+              <label className="mb-1 block text-[10px] font-semibold text-purple-700">
+                طريقة حساب التكلفة
+              </label>
+
+              <select
+                value={editingCalculationMethod}
+                onChange={(event) =>
+                  setEditingCalculationMethod(
+                    normalizeCalculationMethod(event.target.value),
+                  )
+                }
+                className="w-full rounded-lg border border-purple-200 bg-white px-2 py-2 text-[11px] outline-none focus:border-purple-400"
+              >
+                <option value="AMOUNT_THEN_FACTOR">
+                  (البورصة + المبلغ) × المعامل
+                </option>
+                <option value="FACTOR_THEN_AMOUNT">
+                  (البورصة × المعامل) + المبلغ
+                </option>
+              </select>
+            </div>
+          )}
 
           <div className="flex flex-wrap items-center justify-center gap-1">
             <button
@@ -1192,7 +1362,7 @@ function SupplierFactors() {
         type="button"
         onClick={() => startEditing(supplier, period, product, branch)}
         title="اضغط لتعديل المعامل والمبلغ الإضافي"
-        className={`flex min-w-28 flex-col items-center gap-1 rounded-lg px-2 py-2 transition hover:ring-2 hover:ring-orange-200 ${
+        className={`flex min-w-32 flex-col items-center gap-1 rounded-lg px-2 py-2 transition hover:ring-2 hover:ring-orange-200 ${
           branch
             ? hasOverride
               ? "bg-orange-50 text-orange-700"
@@ -1210,6 +1380,19 @@ function SupplierFactors() {
         <span className="font-bold text-orange-700">
           {formatNumber(additionalAmountValue)}
         </span>
+
+        <span className="mt-1 border-t border-current/10 pt-2 text-[10px] font-semibold text-emerald-700">
+          التكلفة المحسوبة
+        </span>
+        <span className="text-base font-extrabold text-emerald-700">
+          {formatCellCost(currentCost)}
+        </span>
+
+        {!branch && (
+          <span className="mt-1 border-t border-current/10 pt-1 text-center text-[9px] text-purple-700">
+            {getCalculationMethodLabel(getCalculationMethod(period, product))}
+          </span>
+        )}
 
         {branch && hasOverride && (
           <span className="text-[9px] font-bold">● تعديل فرع</span>
@@ -1544,8 +1727,8 @@ function SupplierFactors() {
               <form onSubmit={handleSaveProductFactors}>
                 <div className="mb-4 rounded-xl bg-blue-50 p-3 text-sm text-blue-800">
                   أدخل المعامل الأساسي والمبلغ الإضافي الأساسي لكل منتج، وحدد
-                  نوع البورصة. سيتم تطبيق القيم الأساسية على الفروع، ويمكنك
-                  تخصيص كل فرع بعد الحفظ.
+                  نوع البورصة وطريقة حساب التكلفة. سيتم تطبيق القيم الأساسية على
+                  الفروع، ويمكنك تخصيص كل فرع بعد الحفظ.
                 </div>
 
                 {configurationProducts.length === 0 ? (
@@ -1554,7 +1737,7 @@ function SupplierFactors() {
                   </p>
                 ) : (
                   <div className="overflow-x-auto rounded-xl border border-slate-200">
-                    <table className="w-full min-w-225 text-sm">
+                    <table className="w-full min-w-275 text-sm">
                       <thead className="bg-slate-100 text-slate-700">
                         <tr>
                           <th className="p-3 text-right">#</th>
@@ -1564,6 +1747,9 @@ function SupplierFactors() {
                           <th className="p-3 text-center">المعامل الأساسي</th>
                           <th className="p-3 text-center">
                             المبلغ الإضافي الأساسي
+                          </th>
+                          <th className="p-3 text-center">
+                            طريقة حساب التكلفة
                           </th>
                         </tr>
                       </thead>
@@ -1618,6 +1804,7 @@ function SupplierFactors() {
                                     [product.key]: event.target.value,
                                   }))
                                 }
+                                onWheel={(event) => event.currentTarget.blur()}
                                 placeholder="المعامل"
                                 className="mx-auto block w-40 rounded-lg border border-blue-200 px-3 py-2 text-center outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-100"
                               />
@@ -1626,7 +1813,6 @@ function SupplierFactors() {
                             <td className="p-3">
                               <input
                                 type="number"
-                                min="0"
                                 step="0.0001"
                                 required
                                 value={
@@ -1641,9 +1827,37 @@ function SupplierFactors() {
                                     }),
                                   )
                                 }
+                                onWheel={(event) => event.currentTarget.blur()}
                                 placeholder="0"
                                 className="mx-auto block w-40 rounded-lg border border-orange-200 px-3 py-2 text-center outline-none focus:border-orange-400 focus:ring-2 focus:ring-orange-100"
                               />
+                            </td>
+
+                            <td className="p-3">
+                              <select
+                                value={
+                                  productCalculationMethodInputs[product.key] ||
+                                  "AMOUNT_THEN_FACTOR"
+                                }
+                                onChange={(event) =>
+                                  setProductCalculationMethodInputs(
+                                    (previous) => ({
+                                      ...previous,
+                                      [product.key]: normalizeCalculationMethod(
+                                        event.target.value,
+                                      ),
+                                    }),
+                                  )
+                                }
+                                className="w-full min-w-57.5 rounded-lg border border-purple-200 bg-white px-3 py-2 text-xs outline-none focus:border-purple-400"
+                              >
+                                <option value="AMOUNT_THEN_FACTOR">
+                                  (البورصة + المبلغ) × المعامل
+                                </option>
+                                <option value="FACTOR_THEN_AMOUNT">
+                                  (البورصة × المعامل) + المبلغ
+                                </option>
+                              </select>
                             </td>
                           </tr>
                         ))}
@@ -1669,6 +1883,7 @@ function SupplierFactors() {
                       setConfigurationTarget(null);
                       setProductFactorInputs({});
                       setProductAdditionalAmountInputs({});
+                      setProductCalculationMethodInputs({});
                     }}
                     className={`${actionButtonClass} border border-slate-200 bg-white text-slate-700 hover:bg-slate-50`}
                   >
@@ -2157,7 +2372,7 @@ function SupplierFactors() {
                                   </summary>
 
                                   <div className="mt-3 overflow-x-auto rounded-lg border border-slate-200 bg-white">
-                                    <table className="w-full min-w-225 text-xs">
+                                    <table className="w-full min-w-250 text-xs">
                                       <thead className="bg-slate-100">
                                         <tr>
                                           <th className="p-3 text-right">
@@ -2171,6 +2386,9 @@ function SupplierFactors() {
                                           </th>
                                           <th className="p-3 text-center">
                                             المبلغ الإضافي الأساسي
+                                          </th>
+                                          <th className="p-3 text-center">
+                                            طريقة حساب التكلفة
                                           </th>
                                           <th className="p-3 text-center">
                                             عدد تعديلات الفروع
@@ -2188,6 +2406,13 @@ function SupplierFactors() {
                                             period.productTypes?.[productKey] ||
                                             product.type ||
                                             "white";
+
+                                          const calculationMethod =
+                                            normalizeCalculationMethod(
+                                              period.productCalculationMethods?.[
+                                                productKey
+                                              ],
+                                            );
 
                                           return (
                                             <tr
@@ -2221,6 +2446,12 @@ function SupplierFactors() {
                                                 )}
                                               </td>
 
+                                              <td className="p-3 text-center text-purple-700">
+                                                {getCalculationMethodLabel(
+                                                  calculationMethod,
+                                                )}
+                                              </td>
+
                                               <td className="p-3 text-center">
                                                 {
                                                   new Set([
@@ -2245,7 +2476,7 @@ function SupplierFactors() {
                                         {!historyProducts.length && (
                                           <tr>
                                             <td
-                                              colSpan={5}
+                                              colSpan={6}
                                               className="p-4 text-center text-slate-400"
                                             >
                                               لا توجد تفاصيل منتجات محفوظة لهذه
@@ -2274,7 +2505,7 @@ function SupplierFactors() {
             <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
               <SectionTitle
                 title="سجل تكلفة المنتجات"
-                description="عرض المبلغ الإضافي الأعلى والمعامل الأعلى كلٌ على حدة، وفقًا لحساب تكلفة المنتج."
+                description="عرض بيانات تكلفة المنتج طبقًا لطريقة الحساب المحددة له."
               />
 
               <div className="mb-5 grid grid-cols-1 gap-3 md:grid-cols-3">
@@ -2320,7 +2551,7 @@ function SupplierFactors() {
                 </div>
               ) : (
                 <div className="overflow-x-auto rounded-xl border border-slate-200">
-                  <table className="w-full min-w-275 text-sm">
+                  <table className="w-full min-w-300 text-sm">
                     <thead className="bg-slate-100 text-slate-700">
                       <tr>
                         <th className="p-3 text-right">المورد</th>
@@ -2328,9 +2559,10 @@ function SupplierFactors() {
                         <th className="p-3 text-center">النوع</th>
                         <th className="p-3 text-center">تاريخ البورصة</th>
                         <th className="p-3 text-center">سعر البورصة</th>
-                        <th className="p-3 text-center">أعلى مبلغ إضافي</th>
+                        <th className="p-3 text-center">المبلغ الإضافي</th>
                         <th className="p-3 text-center">مصدر السعر</th>
-                        <th className="p-3 text-center">أعلى معامل</th>
+                        <th className="p-3 text-center">المعامل</th>
+                        <th className="p-3 text-center">طريقة الحساب</th>
                         <th className="p-3 text-center">التكلفة</th>
                       </tr>
                     </thead>
@@ -2369,6 +2601,12 @@ function SupplierFactors() {
 
                           <td className="p-3 text-center font-bold text-blue-700">
                             {formatNumber(row.highestFactor)}
+                          </td>
+
+                          <td className="p-3 text-center text-xs text-purple-700">
+                            {getCalculationMethodLabel(
+                              row.calculationMethod,
+                            )}
                           </td>
 
                           <td className="p-3 text-center font-bold text-green-700">
