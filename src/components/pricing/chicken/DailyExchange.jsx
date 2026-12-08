@@ -1,8 +1,10 @@
+
 import { useAuth } from "../../../context/authContext.jsx";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import Header from "../../header.jsx";
 import { sendHttpReq } from "../../../lib/httpHandler.jsx";
+import { API_BASE_URL } from "../../../lib/apiBase.js";
 
 const POULTRY_TYPES = {
   white: {
@@ -132,6 +134,7 @@ const normalizeExchange = (exchange = {}) => ({
     ? exchange.products.map(normalizeProduct)
     : [],
 });
+
 const getProductUnitName = (product) => {
   const value =
     product?.unitName ||
@@ -213,6 +216,7 @@ function DailyExchange() {
   const [loadingProduct, setLoadingProduct] = useState(false);
   const [savingExchange, setSavingExchange] = useState(false);
   const [savingProduct, setSavingProduct] = useState(false);
+  const [exportingExcel, setExportingExcel] = useState(false);
 
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
@@ -327,14 +331,12 @@ function DailyExchange() {
   const allProducts = useMemo(() => {
     const productsMap = new Map();
 
-    // نرتب البورصات من الأحدث إلى الأقدم.
     const sorted = sortExchanges(exchanges);
 
     for (const exchange of sorted) {
       for (const rawProduct of exchange.products || []) {
         const product = normalizeProduct(rawProduct);
 
-        // تجاهل أي سجل لا يحتوي على معرف يمكن الاعتماد عليه.
         const itemean = String(product.itemean || "").trim();
         const barcode = String(product.barcode || "").trim();
         const productId = String(product.id ?? "").trim();
@@ -349,7 +351,6 @@ function DailyExchange() {
 
         if (!identity) continue;
 
-        // أول ظهور هو أحدث ظهور بسبب ترتيب البورصات تنازليًا.
         if (!productsMap.has(identity)) {
           productsMap.set(identity, {
             ...product,
@@ -377,77 +378,74 @@ function DailyExchange() {
     setSuccess("");
   };
 
-const saveDailyExchange = async (event) => {
-  event.preventDefault();
+  const saveDailyExchange = async (event) => {
+    event.preventDefault();
 
-  if (!date) {
-    setError("من فضلك اختر تاريخ البورصة.");
-    setSuccess("");
-    return;
-  }
-
-  const currentWhite = Number(whitePrice);
-  const currentBaladi = Number(baladiPrice);
-
-  if (
-    whitePrice === "" ||
-    baladiPrice === "" ||
-    !Number.isFinite(currentWhite) ||
-    !Number.isFinite(currentBaladi) ||
-    currentWhite <= 0 ||
-    currentBaladi <= 0
-  ) {
-    setError(
-      "من فضلك أدخل سعر البورصة البيضاء والبلدي بشكل صحيح.",
-    );
-    setSuccess("");
-    return;
-  }
-
-  // كود الموظف المسجل دخوله
-  const employeeCode = String(user?.code ?? "").trim();
-
-  if (!employeeCode) {
-    setError("لم يتم العثور على كود الموظف. برجاء إعادة تسجيل الدخول.");
-    setSuccess("");
-    console.error("Authenticated user data:", user);
-    return;
-  }
-
-  setSavingExchange(true);
-  setError("");
-  setSuccess("");
-
-  try {
-    const response = await sendHttpReq("daily-exchange", "POST", {
-      date,
-      whitePrice: currentWhite,
-      baladiPrice: currentBaladi,
-      notes: currentExchange?.notes || null,
-
-      // حفظ كود الموظف مع بيانات البورصة
-      createdBy: user?.code ?? null,
-    });
-
-    if (!response?.success) {
-      throw new Error(
-        response?.message || "تعذر حفظ أسعار البورصة.",
-      );
+    if (!date) {
+      setError("من فضلك اختر تاريخ البورصة.");
+      setSuccess("");
+      return;
     }
 
-    await loadExchanges();
+    const currentWhite = Number(whitePrice);
+    const currentBaladi = Number(baladiPrice);
 
-    setSuccess(
-      `تم حفظ أسعار البورصة بنجاح. كود الموظف: ${employeeCode}`,
-    );
-  } catch (requestError) {
-    setError(
-      requestError.message || "حدث خطأ أثناء حفظ البورصة.",
-    );
-  } finally {
-    setSavingExchange(false);
-  }
-};
+    if (
+      whitePrice === "" ||
+      baladiPrice === "" ||
+      !Number.isFinite(currentWhite) ||
+      !Number.isFinite(currentBaladi) ||
+      currentWhite <= 0 ||
+      currentBaladi <= 0
+    ) {
+      setError(
+        "من فضلك أدخل سعر البورصة البيضاء والبلدي بشكل صحيح.",
+      );
+      setSuccess("");
+      return;
+    }
+
+    const employeeCode = String(user?.code ?? "").trim();
+
+    if (!employeeCode) {
+      setError("لم يتم العثور على كود الموظف. برجاء إعادة تسجيل الدخول.");
+      setSuccess("");
+      console.error("Authenticated user data:", user);
+      return;
+    }
+
+    setSavingExchange(true);
+    setError("");
+    setSuccess("");
+
+    try {
+      const response = await sendHttpReq("daily-exchange", "POST", {
+        date,
+        whitePrice: currentWhite,
+        baladiPrice: currentBaladi,
+        notes: currentExchange?.notes || null,
+        createdBy: user?.code ?? null,
+      });
+
+      if (!response?.success) {
+        throw new Error(
+          response?.message || "تعذر حفظ أسعار البورصة.",
+        );
+      }
+
+      await loadExchanges();
+
+      setSuccess(
+        `تم حفظ أسعار البورصة بنجاح. كود الموظف: ${employeeCode}`,
+      );
+    } catch (requestError) {
+      setError(
+        requestError.message || "حدث خطأ أثناء حفظ البورصة.",
+      );
+    } finally {
+      setSavingExchange(false);
+    }
+  };
 
   /* ---------------------------------------------------------------------- */
   /* Product Lookup                                                         */
@@ -507,7 +505,7 @@ const saveDailyExchange = async (event) => {
             .filter(
               (supplier) =>
                 supplier?.supplierId &&
-                supplier?.supplierName,
+                supplier.supplierName,
             )
         : [];
 
@@ -783,6 +781,84 @@ const saveDailyExchange = async (event) => {
   };
 
   /* ---------------------------------------------------------------------- */
+  /* Export Excel                                                           */
+  /* ---------------------------------------------------------------------- */
+
+  const exportDailyExchangeExcel = async () => {
+    if (!date) {
+      setError("من فضلك اختر تاريخ البورصة أولاً.");
+      setSuccess("");
+      return;
+    }
+
+    setExportingExcel(true);
+    setError("");
+    setSuccess("");
+
+    let downloadUrl = null;
+
+    try {
+      const query = new URLSearchParams({ date });
+
+      const response = await fetch(
+        `${API_BASE_URL}/daily-exchange/export?${query.toString()}`,
+        {
+          method: "GET",
+          credentials: "include",
+        },
+      );
+
+      if (!response.ok) {
+        const contentType = response.headers.get("content-type");
+        let message = "تعذر تصدير ملف Excel.";
+
+        if (contentType?.includes("application/json")) {
+          const result = await response.json();
+          message = result?.message || message;
+        } else {
+          const result = await response.text();
+
+          if (result) {
+            message = result;
+          }
+        }
+
+        throw new Error(message);
+      }
+
+      const blob = await response.blob();
+
+      if (!blob.size) {
+        throw new Error("ملف التصدير فارغ.");
+      }
+
+      downloadUrl = window.URL.createObjectURL(blob);
+
+      const link = document.createElement("a");
+
+      link.href = downloadUrl;
+      link.download = `daily-exchange-${date}.xlsx`;
+      link.style.display = "none";
+
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+
+      setSuccess("تم تصدير ملف Excel بنجاح.");
+    } catch (requestError) {
+      setError(
+        requestError.message || "حدث خطأ أثناء تصدير ملف Excel.",
+      );
+    } finally {
+      if (downloadUrl) {
+        window.URL.revokeObjectURL(downloadUrl);
+      }
+
+      setExportingExcel(false);
+    }
+  };
+
+  /* ---------------------------------------------------------------------- */
   /* Product Search                                                         */
   /* ---------------------------------------------------------------------- */
 
@@ -860,7 +936,6 @@ const saveDailyExchange = async (event) => {
       </div>
 
       <main className="mx-auto max-w-[1900px] space-y-6 p-3 md:p-6">
-
         {/* Page Header */}
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-start gap-3">
@@ -1027,6 +1102,60 @@ const saveDailyExchange = async (event) => {
                 العودة إلى بورصة اليوم
               </button>
             </div>
+          </div>
+        </section>
+
+        {/* Operations */}
+        <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+          <div className="border-b border-slate-100 px-5 py-4">
+            <div className="flex items-center gap-3">
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-slate-100 text-xl">
+                ⚙️
+              </div>
+
+              <div>
+                <h2 className="text-lg font-extrabold text-slate-800">
+                  تنفيذ العمليات
+                </h2>
+
+                <p className="mt-1 text-sm text-slate-500">
+                  اختر العملية المطلوبة على بورصة التاريخ المحدد.
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 p-5 sm:grid-cols-2">
+            <button
+              type="button"
+              onClick={exportDailyExchangeExcel}
+              disabled={exportingExcel || !date}
+              title={
+                date
+                  ? `تنفيذ البيع لبورصة ${formatDate(date)}`
+                  : "اختر تاريخ البورصة أولاً"
+              }
+              className="group flex min-h-16 items-center justify-center gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-6 py-4 text-base font-extrabold text-emerald-800 shadow-sm transition duration-200 hover:-translate-y-0.5 hover:border-emerald-300 hover:bg-emerald-100 hover:shadow-md active:translate-y-0 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-600 text-xl text-white shadow-sm transition group-hover:scale-105">
+                📊
+              </span>
+
+              <span>
+                {exportingExcel ? "جاري التنفيذ..." : "تنفيذ البيع"}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              className="group flex min-h-16 items-center justify-center gap-3 rounded-xl border border-blue-200 bg-blue-50 px-6 py-4 text-base font-extrabold text-blue-800 shadow-sm transition duration-200 hover:-translate-y-0.5 hover:border-blue-300 hover:bg-blue-100 hover:shadow-md active:translate-y-0"
+            >
+              <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-600 text-xl text-white shadow-sm transition group-hover:scale-105">
+                ⚙️
+              </span>
+
+              <span>تنفيذ تكلفة</span>
+            </button>
           </div>
         </section>
 
@@ -1421,7 +1550,7 @@ const saveDailyExchange = async (event) => {
               </p>
             </div>
 
-            <div className="relative w-full md:max-w-sm">
+            <div className="relative w-full md:w-80">
               <span className="absolute right-4 top-1/2 -translate-y-1/2 text-slate-400">
                 🔍
               </span>
@@ -1649,7 +1778,7 @@ const saveDailyExchange = async (event) => {
                       </td>
 
                       <td className="border border-slate-200 p-3 font-bold text-slate-700">
-                   {exchange.createdBy || "غير محدد"}
+                        {exchange.createdBy || "غير محدد"}
                       </td>
 
                       <td className="border border-slate-200 p-3">

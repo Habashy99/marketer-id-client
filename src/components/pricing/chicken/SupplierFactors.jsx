@@ -319,12 +319,13 @@ function SupplierFactors() {
   const [selectedDate, setSelectedDate] = useState(TODAY);
   const [suppliers, setSuppliers] = useState([]);
   const [branches, setBranches] = useState([]);
-  const [marketExchange, setMarketExchange] = useState(null);
 
   const [dataLoading, setDataLoading] = useState(true);
   const [branchesLoading, setBranchesLoading] = useState(true);
   const [branchesError, setBranchesError] = useState("");
   const [pageError, setPageError] = useState("");
+  const [branchModalTarget, setBranchModalTarget] = useState(null);
+  const [selectedGovernorate, setSelectedGovernorate] = useState("all");
 
   const [notice, setNotice] = useState(null);
 
@@ -376,6 +377,71 @@ function SupplierFactors() {
   const actionButtonClass =
     "rounded-lg px-4 py-2.5 text-sm font-semibold transition";
 
+  const branchModalSupplier = branchModalTarget
+    ? suppliers.find(
+        (supplier) =>
+          normalizeId(supplier.id) === normalizeId(branchModalTarget.supplierId),
+      )
+    : null;
+
+  const branchModalProduct = branchModalSupplier?.products?.find(
+    (product) => product.key === branchModalTarget?.productKey,
+  );
+
+  const branchModalPeriod = branchModalSupplier
+    ? getActivePeriod(branchModalSupplier.periods, selectedDate)
+    : null;
+
+  const governorateGroups = useMemo(() => {
+    const groups = new Map();
+
+    for (const branch of branches) {
+      const governorateId =
+        branch.governorateId === null || branch.governorateId === undefined ||
+        branch.governorateId === ""
+          ? "unknown"
+          : String(branch.governorateId);
+
+     if (!groups.has(governorateId)) {
+  groups.set(governorateId, {
+    id: governorateId,
+    name: String(branch.governorateName || "").trim() || "محافظة غير محددة",
+    branches: [],
+  });
+}
+
+      groups.get(governorateId).branches.push(branch);
+    }
+
+    return Array.from(groups.values()).sort((a, b) =>
+      a.name.localeCompare(b.name, "ar"),
+    );
+  }, [branches]);
+
+  const visibleGovernorateGroups = useMemo(
+    () =>
+      selectedGovernorate === "all"
+        ? governorateGroups
+        : governorateGroups.filter(
+            (group) => group.id === selectedGovernorate,
+          ),
+    [governorateGroups, selectedGovernorate],
+  );
+
+  const openBranchModal = (supplier, product) => {
+    setSelectedGovernorate("all");
+    setBranchModalTarget({
+      supplierId: supplier.id,
+      productKey: product.key,
+    });
+  };
+
+  const closeBranchModal = () => {
+    setBranchModalTarget(null);
+    setSelectedGovernorate("all");
+    cancelEditing();
+  };
+
   const showNotice = (message, type = "error") => {
     setNotice({ message, type });
   };
@@ -391,10 +457,7 @@ function SupplierFactors() {
     setPageError("");
 
     try {
-      const params = new URLSearchParams({ date: selectedDate });
-      const response = await sendHttpReq(
-        `supplier-factors/?${params.toString()}`,
-      );
+      const response = await sendHttpReq("supplier-factors/");
 
       if (!response?.success) {
         throw new Error(
@@ -403,11 +466,9 @@ function SupplierFactors() {
       }
 
       setSuppliers((response.suppliers || []).map(normalizeProductSupplier));
-      setMarketExchange(response.marketExchange || null);
     } catch (error) {
       setPageError(error.message || "حدث خطأ أثناء تحميل البيانات");
       setSuppliers([]);
-      setMarketExchange(null);
     } finally {
       setDataLoading(false);
     }
@@ -495,9 +556,6 @@ function SupplierFactors() {
 
   useEffect(() => {
     loadSupplierFactors();
-  }, [selectedDate]);
-
-  useEffect(() => {
     loadBranches();
   }, []);
 
@@ -657,57 +715,6 @@ function SupplierFactors() {
 
     return getBaseAdditionalAmount(period, product);
   };
-
-  const getMarketPrice = (period, product) => {
-    const key = getStableProductKey(product);
-    const exchangeType = String(
-      period?.productTypes?.[key] || product?.type || "white",
-    ).toUpperCase();
-
-    const price =
-      exchangeType === "BALADI"
-        ? marketExchange?.baladiPrice
-        : marketExchange?.whitePrice;
-
-    if (price === null || price === undefined || price === "") return null;
-
-    const number = Number(price);
-    return Number.isFinite(number) ? number : null;
-  };
-
-  const calculateCellCost = ({
-    period,
-    product,
-    factor,
-    additionalAmount,
-    calculationMethod,
-  }) => {
-    const exchangePrice = getMarketPrice(period, product);
-    const multiplier = Number(factor);
-    const amount = Number(additionalAmount ?? 0);
-
-    if (
-      exchangePrice === null ||
-      factor === "" ||
-      factor === null ||
-      factor === undefined ||
-      !Number.isFinite(multiplier) ||
-      multiplier <= 0 ||
-      !Number.isFinite(amount)
-    ) {
-      return null;
-    }
-
-    const result =
-      normalizeCalculationMethod(calculationMethod) === "FACTOR_THEN_AMOUNT"
-        ? exchangePrice * multiplier + amount
-        : (exchangePrice + amount) * multiplier;
-
-    return Math.round((result + Number.EPSILON) * 10000) / 10000;
-  };
-
-  const formatCellCost = (value) =>
-    value === null || value === undefined ? "—" : formatNumber(value);
 
   const hasBranchOverride = (period, product, branch) => {
     if (!period || !product || !branch) return false;
@@ -1223,27 +1230,6 @@ function SupplierFactors() {
 
     const factorValue = getFactor(period, product, branch);
     const additionalAmountValue = getAdditionalAmount(period, product, branch);
-    const calculationMethod = getCalculationMethod(period, product);
-
-    const currentCost = calculateCellCost({
-      period,
-      product,
-      factor: factorValue,
-      additionalAmount: additionalAmountValue,
-      calculationMethod,
-    });
-
-    const previewCost = isEditing
-      ? calculateCellCost({
-          period,
-          product,
-          factor: editingValue,
-          additionalAmount: editingAdditionalAmount,
-          calculationMethod: branch
-            ? calculationMethod
-            : editingCalculationMethod,
-        })
-      : currentCost;
 
     const hasOverride = branch
       ? hasBranchOverride(period, product, branch)
@@ -1284,18 +1270,6 @@ function SupplierFactors() {
               onWheel={(event) => event.currentTarget.blur()}
               className="w-full rounded-lg border border-orange-300 px-2 py-1.5 text-center outline-none focus:ring-2 focus:ring-orange-100"
             />
-          </div>
-
-          <div className="w-full rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-center">
-            <div className="text-[10px] font-semibold text-emerald-700">
-              التكلفة المحسوبة
-            </div>
-            <div className="mt-1 text-base font-extrabold text-emerald-800">
-              {formatCellCost(previewCost)}
-            </div>
-            <div className="mt-1 text-[9px] text-emerald-600">
-              سعر البورصة: {formatCellCost(getMarketPrice(period, product))}
-            </div>
           </div>
 
           {!branch && (
@@ -1362,7 +1336,7 @@ function SupplierFactors() {
         type="button"
         onClick={() => startEditing(supplier, period, product, branch)}
         title="اضغط لتعديل المعامل والمبلغ الإضافي"
-        className={`flex min-w-32 flex-col items-center gap-1 rounded-lg px-2 py-2 transition hover:ring-2 hover:ring-orange-200 ${
+        className={`flex min-w-28 flex-col items-center gap-1 rounded-lg px-2 py-2 transition hover:ring-2 hover:ring-orange-200 ${
           branch
             ? hasOverride
               ? "bg-orange-50 text-orange-700"
@@ -1379,13 +1353,6 @@ function SupplierFactors() {
 
         <span className="font-bold text-orange-700">
           {formatNumber(additionalAmountValue)}
-        </span>
-
-        <span className="mt-1 border-t border-current/10 pt-2 text-[10px] font-semibold text-emerald-700">
-          التكلفة المحسوبة
-        </span>
-        <span className="text-base font-extrabold text-emerald-700">
-          {formatCellCost(currentCost)}
         </span>
 
         {!branch && (
@@ -2141,9 +2108,14 @@ function SupplierFactors() {
                                 <td
                                   className={`${STICKY_COLUMN_CLASSES.name} border-l border-slate-200 bg-white p-3`}
                                 >
-                                  <div className="font-bold text-slate-800">
+                                  <button
+                                    type="button"
+                                    onClick={() => openBranchModal(supplier, product)}
+                                    className="text-right font-bold text-slate-800 underline decoration-dotted decoration-slate-300 underline-offset-4 transition hover:text-orange-700 hover:decoration-orange-500"
+                                    title="عرض وتعديل جميع فروع المنتج"
+                                  >
                                     {product.name}
-                                  </div>
+                                  </button>
 
                                   <div className="mt-1 text-[10px] text-slate-400">
                                     {getProductTypeText(selectedType)}
@@ -2630,6 +2602,134 @@ function SupplierFactors() {
           </div>
         </div>
       </main>
+
+      {branchModalTarget && (
+        <div
+          className="fixed inset-0 z-100 flex items-center justify-center bg-slate-950/60 p-3 backdrop-blur-sm md:p-6"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) closeBranchModal();
+          }}
+        >
+          <section
+            dir="rtl"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="supplier-branch-modal-title"
+            className="flex max-h-[92vh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl"
+          >
+            <header className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 bg-slate-50 px-5 py-4">
+              <div>
+                <h2
+                  id="supplier-branch-modal-title"
+                  className="text-lg font-bold text-slate-800"
+                >
+                  فروع المنتج: {branchModalProduct?.name || ""}
+                </h2>
+                <p className="mt-1 text-xs text-slate-500">
+                  {branchModalSupplier?.name || ""} · {branches.length} فرع ·
+                  يتم حفظ كل فرع بشكل مستقل
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={closeBranchModal}
+                className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-600 transition hover:bg-slate-100"
+              >
+                إغلاق ✕
+              </button>
+            </header>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 py-3">
+              <div className="text-sm font-semibold text-slate-700">
+                الفروع حسب المحافظة
+              </div>
+              <select
+                value={selectedGovernorate}
+                onChange={(event) => setSelectedGovernorate(event.target.value)}
+                className="min-w-52 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-orange-400"
+              >
+                <option value="all">كل المحافظات ({branches.length})</option>
+                {governorateGroups.map((group) => (
+                  <option key={group.id} value={group.id}>
+                    {group.name} ({group.branches.length})
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="min-h-0 flex-1 space-y-5 overflow-y-auto p-4 md:p-5">
+              {branchesLoading ? (
+                <div className="rounded-xl bg-slate-50 p-8 text-center text-sm text-slate-500">
+                  جارٍ تحميل الفروع...
+                </div>
+              ) : branchesError ? (
+                <div className="rounded-xl bg-red-50 p-5 text-sm text-red-700">
+                  {branchesError}
+                </div>
+              ) : !branchModalPeriod ? (
+                <div className="rounded-xl bg-amber-50 p-5 text-sm text-amber-800">
+                  لا توجد فترة معاملات نشطة لهذا المورد.
+                </div>
+              ) : !branchModalProduct ? (
+                <div className="rounded-xl bg-amber-50 p-5 text-sm text-amber-800">
+                  تعذر العثور على بيانات المنتج المطلوب.
+                </div>
+              ) : (
+                visibleGovernorateGroups.map((group) => (
+                  <section
+                    key={group.id}
+                    className="overflow-hidden rounded-xl border border-slate-200"
+                  >
+                    <div className="flex items-center justify-between gap-3 bg-slate-100 px-4 py-3">
+                      <h3 className="font-bold text-slate-800">
+                        {group.name}
+                      </h3>
+                      <span className="rounded-full bg-white px-3 py-1 text-xs font-semibold text-slate-600">
+                        {group.branches.length} فرع
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-3 p-3 md:grid-cols-2 xl:grid-cols-3">
+                      {group.branches.map((branch) => (
+                        <article
+                          key={branch.id}
+                          className="rounded-xl border border-slate-200 bg-white p-3 shadow-sm"
+                        >
+                          <div className="mb-3 flex items-start justify-between gap-2">
+                            <div>
+                              <h4 className="font-bold text-slate-800">
+                                {branch.name}
+                              </h4>
+                              <p className="mt-1 text-[11px] text-slate-400">
+                                كود الفرع: {branch.id}
+                              </p>
+                            </div>
+                            {hasBranchOverride(
+                              branchModalPeriod,
+                              branchModalProduct,
+                              branch,
+                            ) && (
+                              <span className="rounded-full bg-orange-50 px-2 py-1 text-[10px] font-bold text-orange-700">
+                                تعديل خاص
+                              </span>
+                            )}
+                          </div>
+                          {renderFactorEditor(
+                            branchModalSupplier,
+                            branchModalPeriod,
+                            branchModalProduct,
+                            branch,
+                          )}
+                        </article>
+                      ))}
+                    </div>
+                  </section>
+                ))
+              )}
+            </div>
+          </section>
+        </div>
+      )}
     </Fragment>
   );
 }
