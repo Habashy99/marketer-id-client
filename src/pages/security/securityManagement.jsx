@@ -1,3 +1,4 @@
+
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 
@@ -43,7 +44,7 @@ const EMPTY_FORM = {
 
   // General
   file_type: "25",
-  security_status: "غير محدد",
+  security_status: "بلوك",
   notes: "",
 };
 
@@ -104,7 +105,6 @@ function getNormalizedStatus(status) {
 }
 
 function getItemStatus(item) {
-  // الحالة الأساسية للشخص مصدرها security_situation
   return getNormalizedStatus(
     item.security_situation ?? item.security_status ?? item.status,
   );
@@ -113,16 +113,16 @@ function getItemStatus(item) {
 function getStatusStyle(status) {
   switch (getNormalizedStatus(status)) {
     case "سليم":
-      return "bg-green-100 text-green-700";
+      return "bg-green-100 text-green-700 border border-green-200";
 
     case "تحت المراجعة":
-      return "bg-yellow-100 text-yellow-800";
+      return "bg-yellow-100 text-yellow-800 border border-yellow-200";
 
     case "بلوك":
-      return "bg-red-100 text-red-700";
+      return "bg-red-100 text-red-700 border border-red-200";
 
     default:
-      return "bg-gray-100 text-gray-700";
+      return "bg-gray-100 text-gray-700 border border-gray-200";
   }
 }
 
@@ -229,7 +229,6 @@ function normalizePersonRecord(person) {
 
     record_type: "person",
 
-    // الحالة الأساسية للشخص، وليست حالة التصريح أو الواقعة
     security_status: securitySituation,
 
     security_situation: securitySituation,
@@ -417,7 +416,6 @@ function getAllSecurityNotes(item) {
   const notes = [];
   const seenNotes = new Set();
 
-  // توحيد شكل النص قبل المقارنة
   function normalizeNote(value) {
     return String(value ?? "")
       .replace(/\s+/g, " ")
@@ -438,15 +436,12 @@ function getAllSecurityNotes(item) {
     notes.push(label ? `${label}: ${originalText}` : originalText);
   }
 
-  // الملاحظات العامة للشخص
   addNote(item.notes);
 
-  // ملاحظات الوقائع
   getPersonIncidents(item).forEach((incident, index) => {
     addNote(incident.notes, `الواقعة ${index + 1}`);
   });
 
-  // ملاحظات التصاريح
   getPersonPermits(item).forEach((permit, index) => {
     addNote(permit.notes, `التصريح ${index + 1}`);
   });
@@ -457,7 +452,6 @@ function getAllSecurityNotes(item) {
 function getAllFileTypes(item) {
   const job = String(item.job || "").trim();
 
-  // العميل يكون تابعًا لملف 25 فقط
   if (job === "عميل") {
     return "25";
   }
@@ -482,6 +476,7 @@ function getAllFileTypes(item) {
 
   return [...types].join("، ") || "-";
 }
+
 /* -------------------------------------------------------------------------- */
 /* Main Component                                                             */
 /* -------------------------------------------------------------------------- */
@@ -545,6 +540,11 @@ export default function SecurityManagement() {
   const [selectedEditKey, setSelectedEditKey] = useState("");
   const [loadingEditTargets, setLoadingEditTargets] = useState(false);
   const [editTargetsError, setEditTargetsError] = useState("");
+
+  /* Details Modal */
+
+  const [detailsModalOpen, setDetailsModalOpen] = useState(false);
+  const [detailsRecord, setDetailsRecord] = useState(null);
 
   /* Coordinator Review */
 
@@ -617,6 +617,20 @@ export default function SecurityManagement() {
   }
 
   /* ------------------------------------------------------------------------ */
+  /* Details Modal                                                            */
+  /* ------------------------------------------------------------------------ */
+
+  function openDetailsModal(item) {
+    setDetailsRecord(item);
+    setDetailsModalOpen(true);
+  }
+
+  function closeDetailsModal() {
+    setDetailsModalOpen(false);
+    setDetailsRecord(null);
+  }
+
+  /* ------------------------------------------------------------------------ */
   /* Load Security Records                                                    */
   /* ------------------------------------------------------------------------ */
 
@@ -654,13 +668,7 @@ export default function SecurityManagement() {
       const data = await requestData(`security?${params.toString()}`);
 
       const records = Array.isArray(data.records) ? data.records : [];
-      const targetRecord = records.find(
-        (item) =>
-          String(item.id) === "37368" ||
-          String(item.national_id_number) === "28708280202744",
-      );
 
-      console.log("MAIN SECURITY RECORD:", targetRecord);
       setRows(
         records.map((item) => ({
           ...item,
@@ -971,6 +979,7 @@ export default function SecurityManagement() {
     setForm({
       ...EMPTY_FORM,
       job: "عميل",
+      security_status: "بلوك",
     });
 
     setFormError("");
@@ -1251,7 +1260,6 @@ export default function SecurityManagement() {
 
       incident_date: form.incident_date || null,
 
-      // فرع الواقعة مستقل تمامًا عن بيانات الشخص والتصريح.
       incident_branch: form.incident_branch || null,
 
       incident_notes: form.notes.trim() || null,
@@ -1576,7 +1584,7 @@ export default function SecurityManagement() {
   }
 
   /* ------------------------------------------------------------------------ */
-  /* Main UI                                                                   */
+  /* Main UI                                                                  */
   /* ------------------------------------------------------------------------ */
 
   return (
@@ -1588,7 +1596,9 @@ export default function SecurityManagement() {
 
         <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h1 className="text-2xl font-bold text-orange-700">إدارة الأمن</h1>
+            <h1 className="text-2xl font-bold text-orange-700">
+              إدارة الأمن
+            </h1>
 
             <p className="mt-1 text-sm text-gray-500">
               إدارة ومتابعة بيانات الأشخاص والوقائع والتصاريح والمواقف الأمنية
@@ -1758,9 +1768,14 @@ export default function SecurityManagement() {
 
         {/* Records Table */}
 
-        <div className="w-full min-w-0 overflow-hidden rounded-xl bg-white shadow-sm">
+        <div className="w-full min-w-0 overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b p-4">
-            <h2 className="font-bold text-gray-800">سجلات الأمن</h2>
+            <div>
+              <h2 className="font-bold text-gray-800">سجلات الأمن</h2>
+              <p className="mt-1 text-xs text-gray-500">
+                اضغط على أي صف لعرض جميع تفاصيل الشخص والوقائع والتصاريح.
+              </p>
+            </div>
 
             <div className="flex flex-wrap items-center gap-3 text-sm text-gray-500">
               <span>إجمالي الأشخاص: {pagination.total}</span>
@@ -1769,39 +1784,36 @@ export default function SecurityManagement() {
           </div>
 
           <div className="security-table-scroll">
-            <table className="w-max min-w-[2200px] text-right text-sm">
+            <table className="w-full min-w-237.5 text-right text-sm">
               <thead className="bg-orange-50 text-gray-700">
                 <tr>
-                  <th className="sticky right-0 z-10 whitespace-nowrap bg-orange-50 px-4 py-3 font-bold">
-                    الإجراءات
+                  <th className="whitespace-nowrap px-4 py-4 font-bold">
+                    الاسم
                   </th>
 
-                  {[
-                    "الاسم",
-                    "الرقم القومي",
-                    "رقم قومي الضامن",
-                    "الوظيفة",
-                    "الشركة الأم",
-                    "شركة الدعاية",
-                    "المنطقة",
-                    "المحافظة",
-                    "فرع الواقعة",
-                    "البضاعة المسروقة",
-                    "قيمة البضاعة",
-                    "تاريخ الواقعة",
-                    "رقم التصريح",
-                    "تاريخ إصدار التصريح",
-                    "نوع الملف",
-                    "الموقف الأمني",
-                    "ملاحظات",
-                  ].map((heading) => (
-                    <th
-                      key={heading}
-                      className="whitespace-nowrap px-4 py-3 font-bold"
-                    >
-                      {heading}
-                    </th>
-                  ))}
+                  <th className="whitespace-nowrap px-4 py-4 font-bold">
+                    الرقم القومي
+                  </th>
+
+                  <th className="whitespace-nowrap px-4 py-4 font-bold">
+                    رقم الضامن
+                  </th>
+
+                  <th className="whitespace-nowrap px-4 py-4 font-bold">
+                    الفرع
+                  </th>
+
+                  <th className="whitespace-nowrap px-4 py-4 font-bold">
+                    رقم التصريح
+                  </th>
+
+                  <th className="whitespace-nowrap px-4 py-4 font-bold">
+                    الموقف الأمني
+                  </th>
+
+                  <th className="whitespace-nowrap px-4 py-4 text-center font-bold">
+                    الإجراءات
+                  </th>
                 </tr>
               </thead>
 
@@ -1809,17 +1821,20 @@ export default function SecurityManagement() {
                 {loading ? (
                   <tr>
                     <td
-                      colSpan={18}
-                      className="py-10 text-center text-gray-500"
+                      colSpan={7}
+                      className="py-12 text-center text-gray-500"
                     >
-                      جاري تحميل السجلات...
+                      <div className="flex flex-col items-center gap-3">
+                        <span className="h-8 w-8 animate-spin rounded-full border-4 border-orange-200 border-t-orange-600" />
+                        جاري تحميل السجلات...
+                      </div>
                     </td>
                   </tr>
                 ) : rows.length === 0 ? (
                   <tr>
                     <td
-                      colSpan={17}
-                      className="py-10 text-center text-gray-500"
+                      colSpan={7}
+                      className="py-12 text-center text-gray-500"
                     >
                       لا توجد سجلات مطابقة.
                     </td>
@@ -1832,118 +1847,83 @@ export default function SecurityManagement() {
                     return (
                       <tr
                         key={recordKey}
-                        className="transition hover:bg-gray-50"
+                        onClick={() => openDetailsModal(item)}
+                        onKeyDown={(event) => {
+                          if (
+                            event.key === "Enter" ||
+                            event.key === " "
+                          ) {
+                            event.preventDefault();
+                            openDetailsModal(item);
+                          }
+                        }}
+                        tabIndex={0}
+                        role="button"
+                        aria-label={`عرض تفاصيل ${item.name || "الشخص"}`}
+                        className="cursor-pointer transition-colors hover:bg-orange-50/60 focus:bg-orange-50 focus:outline-none"
                       >
-                        {/* Actions */}
-
-                        <td className="sticky right-0 z-1 whitespace-nowrap bg-white px-4 py-3">
-                          {canEditSecurity && (
-                            <button
-                              type="button"
-                              onClick={() => openEditModal(item)}
-                              title="اختيار نوع السجل المراد تعديله"
-                              className="ml-2 rounded-md bg-blue-50 px-3 py-1.5 text-blue-700 hover:bg-blue-100"
-                            >
-                              تعديل
-                            </button>
-                          )}
-
-                          {canDeleteSecurity && (
-                            <button
-                              type="button"
-                              disabled={deletingId !== null}
-                              onClick={() => handleDelete(item)}
-                              title="حذف الشخص وجميع سجلاته"
-                              className="rounded-md bg-red-50 px-3 py-1.5 text-red-700 hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-50"
-                            >
-                              {deletingId === recordKey
-                                ? "جاري الحذف..."
-                                : "حذف الشخص"}
-                            </button>
-                          )}
-
-                          {!canEditSecurity && !canDeleteSecurity && (
-                            <span className="text-gray-400">-</span>
-                          )}
-                        </td>
-
-                        {/* Person */}
-
-                        <td className="whitespace-nowrap px-4 py-3 font-semibold">
+                        <td className="whitespace-nowrap px-4 py-4 font-bold text-gray-900">
                           {item.name || "-"}
                         </td>
 
-                        <td className="whitespace-nowrap px-4 py-3 font-mono">
+                        <td className="whitespace-nowrap px-4 py-4 font-mono text-gray-700">
                           {item.national_id_number || "-"}
                         </td>
 
-                        <td className="whitespace-pre-wrap px-4 py-3 font-mono">
+                        <td className="whitespace-nowrap px-4 py-4 font-mono text-gray-700">
                           {item.guarantor_national_id_number || "-"}
                         </td>
 
-                        <td className="px-4 py-3">{item.job || "-"}</td>
-
-                        {/* البيانات القديمة تظل ظاهرة من قاعدة البيانات */}
-
-                        <td className="px-4 py-3">{getCompanyName(item)}</td>
-
-                        <td className="px-4 py-3">
-                          {getAdvertisingCompanyName(item)}
+                        <td className="whitespace-nowrap px-4 py-4 text-gray-700">
+                          {getIncidentBranches(item, branchOptions)}
                         </td>
 
-                        <td className="px-4 py-3">{getAreaName(item)}</td>
-
-                        <td className="px-4 py-3">{item.governorate || "-"}</td>
-
-                        {/* Incident */}
-
-                        <td className="min-w-45 px-4 py-3 align-top">
-                          <div className="whitespace-pre-wrap leading-7">
-                            {getIncidentBranches(item, branchOptions)}
-                          </div>
-                        </td>
-
-                        <td className="w-62.5 min-w-62.5 px-4 py-3 align-top">
-                          <div className="whitespace-pre-wrap wrap-break-word leading-7">
-                            {getIncidentGoods(item)}
-                          </div>
-                        </td>
-
-                        <td className="whitespace-pre-wrap px-4 py-3 align-top">
-                          {getIncidentValues(item)}
-                        </td>
-
-                        <td className="whitespace-pre-wrap px-4 py-3 align-top">
-                          {getIncidentDates(item)}
-                        </td>
-
-                        {/* Permit */}
-
-                        <td className="whitespace-pre-wrap px-4 py-3 align-top">
+                        <td className="whitespace-pre-wrap px-4 py-4 font-mono text-gray-700">
                           {getPermitNumbers(item)}
                         </td>
 
-                        <td className="whitespace-pre-wrap px-4 py-3 align-top">
-                          {getPermitDates(item)}
-                        </td>
-
-                        {/* Security */}
-
-                        <td className="whitespace-pre-wrap px-4 py-3 font-semibold">
-                          {getAllFileTypes(item)}
-                        </td>
-
-                        <td className="px-4 py-3">
+                        <td className="whitespace-nowrap px-4 py-4">
                           <span
-                            className={`whitespace-nowrap rounded-full px-3 py-1 text-xs font-semibold ${getStatusStyle(status)}`}
+                            className={`inline-flex items-center gap-2 rounded-full px-3 py-1.5 text-xs font-bold ${getStatusStyle(status)}`}
                           >
+                            <span className="h-2 w-2 rounded-full bg-current" />
                             {status}
                           </span>
                         </td>
 
-                        <td className="w-87.5 min-w-87.5 max-w-87.5 px-4 py-3 align-top">
-                          <div className="whitespace-pre-wrap wrap-break-word leading-7">
-                            {getAllSecurityNotes(item)}
+                        <td
+                          className="whitespace-nowrap px-4 py-4 text-center"
+                          onClick={(event) => event.stopPropagation()}
+                        >
+                          <div className="flex items-center justify-center gap-2">
+                            {canEditSecurity && (
+                              <button
+                                type="button"
+                                onClick={() => openEditModal(item)}
+                                title="تعديل بيانات الشخص أو الوقائع أو التصاريح"
+                                className="rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 font-semibold text-blue-700 transition hover:border-blue-300 hover:bg-blue-100"
+                              >
+                                تعديل
+                              </button>
+                            )}
+
+                            {canDeleteSecurity && (
+                              <button
+                                type="button"
+                                disabled={deletingId !== null}
+                                onClick={() => handleDelete(item)}
+                                title="تعطيل الشخص وجميع سجلاته"
+                                className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 font-semibold text-red-700 transition hover:border-red-300 hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-50"
+                              >
+                                {deletingId === recordKey
+                                  ? "جاري الحذف..."
+                                  : "حذف"}
+                              </button>
+                            )}
+
+                            {!canEditSecurity && !canDeleteSecurity && (
+                              <span className="text-gray-400">-</span>
+                            )}
                           </div>
                         </td>
                       </tr>
@@ -1998,6 +1978,406 @@ export default function SecurityManagement() {
           </div>
         </div>
       </main>
+
+      {/* ------------------------------------------------------------------ */}
+      {/* Details Modal                                                       */}
+      {/* ------------------------------------------------------------------ */}
+
+      {detailsModalOpen && detailsRecord && (
+        <div
+          className="fixed inset-0 z-70 flex items-center justify-center bg-gray-950/65 p-3 backdrop-blur-sm sm:p-5"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) {
+              closeDetailsModal();
+            }
+          }}
+        >
+          <div className="flex max-h-[94vh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-gray-200 bg-white px-5 py-4 sm:px-7">
+              <div>
+                <div className="flex items-center gap-3">
+                  <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-orange-100 text-xl text-orange-700">
+                    <span>👤</span>
+                  </div>
+
+                  <div>
+                    <h2 className="text-xl font-bold text-gray-900">
+                      تفاصيل السجل
+                    </h2>
+
+                    <p className="mt-1 text-sm text-gray-500">
+                      جميع البيانات المسجلة للشخص والوقائع والتصاريح
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <span
+                  className={`rounded-full px-3 py-1.5 text-xs font-bold ${getStatusStyle(getItemStatus(detailsRecord))}`}
+                >
+                  {getItemStatus(detailsRecord)}
+                </span>
+
+                <button
+                  type="button"
+                  onClick={closeDetailsModal}
+                  className="flex h-10 w-10 items-center justify-center rounded-lg border border-gray-200 text-xl text-gray-500 transition hover:border-red-200 hover:bg-red-50 hover:text-red-600"
+                  aria-label="إغلاق التفاصيل"
+                >
+                  ×
+                </button>
+              </div>
+            </div>
+
+            <div className="min-h-0 flex-1 overflow-y-auto bg-gray-50 p-4 sm:p-6">
+              {/* Person Information */}
+
+              <section className="mb-5 overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
+                <div className="border-b border-gray-100 bg-orange-50/70 px-5 py-3">
+                  <h3 className="font-bold text-orange-800">
+                    البيانات الشخصية
+                  </h3>
+                </div>
+
+                <div className="grid grid-cols-1 gap-4 p-5 sm:grid-cols-2 lg:grid-cols-3">
+                  <DetailItem
+                    label="الاسم"
+                    value={detailsRecord.name}
+                    prominent
+                  />
+
+                  <DetailItem
+                    label="الرقم القومي"
+                    value={detailsRecord.national_id_number}
+                    mono
+                  />
+
+                  <DetailItem
+                    label="رقم قومي الضامن"
+                    value={detailsRecord.guarantor_national_id_number}
+                    mono
+                  />
+
+                  <DetailItem label="الوظيفة" value={detailsRecord.job} />
+
+                  <DetailItem
+                    label="المنطقة"
+                    value={getAreaName(detailsRecord)}
+                  />
+
+                  <DetailItem
+                    label="المحافظة"
+                    value={detailsRecord.governorate}
+                  />
+
+                  <DetailItem
+                    label="تاريخ الميلاد"
+                    value={getDateInputValue(detailsRecord.birth_date)}
+                  />
+
+                  <DetailItem
+                    label="محل الميلاد"
+                    value={detailsRecord.birth_place}
+                  />
+
+                  <DetailItem
+                    label="الشركة الأم"
+                    value={getCompanyName(detailsRecord)}
+                  />
+
+                  <DetailItem
+                    label="شركة الدعاية"
+                    value={getAdvertisingCompanyName(detailsRecord)}
+                  />
+
+                  <DetailItem
+                    label="نوع الملف"
+                    value={getAllFileTypes(detailsRecord)}
+                  />
+
+                  <div className="sm:col-span-2 lg:col-span-1">
+                    <span className="mb-2 block text-xs font-semibold text-gray-500">
+                      الموقف الأمني
+                    </span>
+
+                    <span
+                      className={`inline-flex rounded-full px-3 py-1.5 text-sm font-bold ${getStatusStyle(getItemStatus(detailsRecord))}`}
+                    >
+                      {getItemStatus(detailsRecord)}
+                    </span>
+                  </div>
+                </div>
+              </section>
+
+              {/* Incidents */}
+
+              <section className="mb-5 overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-100 bg-red-50/70 px-5 py-3">
+                  <h3 className="font-bold text-red-800">
+                    الوقائع والبضاعة المسروقة
+                  </h3>
+
+                  <span className="rounded-full bg-red-100 px-3 py-1 text-xs font-bold text-red-700">
+                    {getPersonIncidents(detailsRecord).length ||
+                      (isIncident(detailsRecord) ? 1 : 0)}{" "}
+                    واقعة
+                  </span>
+                </div>
+
+                <div className="space-y-4 p-5">
+                  {getPersonIncidents(detailsRecord).length > 0 ? (
+                    getPersonIncidents(detailsRecord).map((incident, index) => {
+                      const branchValue = String(
+                        incident.incident_branch ?? incident.branch ?? "",
+                      ).trim();
+
+                      const matchedBranch = branchOptions.find(
+                        (option) => option.value === branchValue,
+                      );
+
+                      const branchName =
+                        matchedBranch?.label ||
+                        (branchValue && !/^\d+$/.test(branchValue)
+                          ? branchValue
+                          : "-");
+
+                      return (
+                        <div
+                          key={incident.id ?? index}
+                          className="rounded-xl border border-red-100 bg-red-50/30 p-4"
+                        >
+                          <div className="mb-4 flex items-center justify-between gap-2">
+                            <h4 className="font-bold text-gray-800">
+                              الواقعة رقم {incident.id ?? index + 1}
+                            </h4>
+
+                            <span className="rounded-full bg-red-100 px-3 py-1 text-xs font-semibold text-red-700">
+                              واقعة {index + 1}
+                            </span>
+                          </div>
+
+                          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                            <DetailItem
+                              label="فرع الواقعة"
+                              value={branchName}
+                            />
+
+                            <DetailItem
+                              label="قيمة البضاعة"
+                              value={
+                                incident.stolen_goods_value ??
+                                incident.value_of_stolen_goods
+                              }
+                            />
+
+                            <DetailItem
+                              label="تاريخ الواقعة"
+                              value={getDateInputValue(incident.incident_date)}
+                            />
+
+                            <div className="sm:col-span-2 lg:col-span-3">
+                              <DetailItem
+                                label="البضاعة المسروقة"
+                                value={incident.stolen_goods}
+                                multiline
+                              />
+                            </div>
+
+                            <div className="sm:col-span-2 lg:col-span-3">
+                              <DetailItem
+                                label="ملاحظات الواقعة"
+                                value={incident.notes}
+                                multiline
+                              />
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })
+                  ) : isIncident(detailsRecord) ? (
+                    <div className="rounded-xl border border-red-100 bg-red-50/30 p-4">
+                      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                        <DetailItem
+                          label="فرع الواقعة"
+                          value={getIncidentBranches(detailsRecord, branchOptions)}
+                        />
+
+                        <DetailItem
+                          label="قيمة البضاعة"
+                          value={
+                            detailsRecord.value_of_stolen_goods ??
+                            detailsRecord.stolen_goods_value
+                          }
+                        />
+
+                        <DetailItem
+                          label="تاريخ الواقعة"
+                          value={getDateInputValue(detailsRecord.incident_date)}
+                        />
+
+                        <div className="sm:col-span-2 lg:col-span-3">
+                          <DetailItem
+                            label="البضاعة المسروقة"
+                            value={detailsRecord.stolen_goods}
+                            multiline
+                          />
+                        </div>
+
+                        <div className="sm:col-span-2 lg:col-span-3">
+                          <DetailItem
+                            label="ملاحظات الواقعة"
+                            value={detailsRecord.notes}
+                            multiline
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  ) : (
+                    <EmptyDetails message="لا توجد وقائع مسجلة لهذا الشخص." />
+                  )}
+                </div>
+              </section>
+
+              {/* Permits */}
+
+              <section className="mb-5 overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-100 bg-blue-50/70 px-5 py-3">
+                  <h3 className="font-bold text-blue-800">
+                    التصاريح
+                  </h3>
+
+                  <span className="rounded-full bg-blue-100 px-3 py-1 text-xs font-bold text-blue-700">
+                    {getPersonPermits(detailsRecord).length ||
+                      (isPermit(detailsRecord) ? 1 : 0)}{" "}
+                    تصريح
+                  </span>
+                </div>
+
+                <div className="space-y-4 p-5">
+                  {getPersonPermits(detailsRecord).length > 0 ? (
+                    getPersonPermits(detailsRecord).map((permit, index) => (
+                      <div
+                        key={permit.id ?? index}
+                        className="rounded-xl border border-blue-100 bg-blue-50/30 p-4"
+                      >
+                        <div className="mb-4 flex items-center justify-between gap-2">
+                          <h4 className="font-bold text-gray-800">
+                            التصريح رقم {permit.id ?? index + 1}
+                          </h4>
+
+                          <span className="rounded-full bg-blue-100 px-3 py-1 text-xs font-semibold text-blue-700">
+                            تصريح {index + 1}
+                          </span>
+                        </div>
+
+                        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                          <DetailItem
+                            label="رقم التصريح"
+                            value={permit.permit_number}
+                            mono
+                          />
+
+                          <DetailItem
+                            label="تاريخ إصدار التصريح"
+                            value={getDateInputValue(
+                              permit.issue_date ?? permit.permit_issue_date,
+                            )}
+                          />
+
+                          <div className="sm:col-span-2 lg:col-span-3">
+                            <DetailItem
+                              label="ملاحظات التصريح"
+                              value={permit.notes}
+                              multiline
+                            />
+                          </div>
+                        </div>
+                      </div>
+                    ))
+                  ) : isPermit(detailsRecord) ? (
+                    <div className="rounded-xl border border-blue-100 bg-blue-50/30 p-4">
+                      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                        <DetailItem
+                          label="رقم التصريح"
+                          value={detailsRecord.permit_number}
+                          mono
+                        />
+
+                        <DetailItem
+                          label="تاريخ إصدار التصريح"
+                          value={getDateInputValue(
+                            detailsRecord.issue_date ??
+                              detailsRecord.permit_issue_date,
+                          )}
+                        />
+
+                        <div className="sm:col-span-2 lg:col-span-3">
+                          <DetailItem
+                            label="ملاحظات التصريح"
+                            value={detailsRecord.notes}
+                            multiline
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  ) : (
+                    <EmptyDetails message="لا توجد تصاريح مسجلة لهذا الشخص." />
+                  )}
+                </div>
+              </section>
+
+              {/* General Notes */}
+
+              <section className="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
+                <div className="border-b border-gray-100 bg-gray-100 px-5 py-3">
+                  <h3 className="font-bold text-gray-800">
+                    الملاحظات العامة وملاحظات السجلات
+                  </h3>
+                </div>
+
+                <div className="p-5">
+                  <DetailItem
+                    label="جميع الملاحظات"
+                    value={getAllSecurityNotes(detailsRecord)}
+                    multiline
+                  />
+                </div>
+              </section>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t bg-white px-5 py-4 sm:px-7">
+              <p className="text-xs text-gray-500">
+                هذه نافذة عرض فقط. استخدم زر التعديل من الجدول لتغيير البيانات.
+              </p>
+
+              <div className="flex gap-2">
+                {canEditSecurity && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const item = detailsRecord;
+                      closeDetailsModal();
+                      openEditModal(item);
+                    }}
+                    className="rounded-lg bg-blue-600 px-5 py-2.5 font-semibold text-white transition hover:bg-blue-700"
+                  >
+                    تعديل السجل
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={closeDetailsModal}
+                  className="rounded-lg border border-gray-300 bg-white px-5 py-2.5 font-semibold text-gray-700 transition hover:bg-gray-50"
+                >
+                  إغلاق
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* ------------------------------------------------------------------ */}
       {/* Coordinator Review Modal                                           */}
@@ -2448,6 +2828,7 @@ export default function SecurityManagement() {
                         placeholder="أدخل رقم قومي الضامن (اختياري)"
                         className="form-input"
                       />
+
                       <p className="mt-1 text-xs text-gray-500">
                         يمكنك ترك الحقل فارغًا أو إدخال أكثر من رقم إذا لزم
                         الأمر.
@@ -2520,7 +2901,16 @@ export default function SecurityManagement() {
                         name="security_status"
                         value={getNormalizedStatus(form.security_status)}
                         onChange={handleChange}
-                        className="form-input"
+                        className={`form-input font-semibold ${
+                          getNormalizedStatus(form.security_status) === "بلوك"
+                            ? "border-red-300 bg-red-50 text-red-700"
+                            : getNormalizedStatus(form.security_status) === "سليم"
+                              ? "border-green-300 bg-green-50 text-green-700"
+                              : getNormalizedStatus(form.security_status) ===
+                                  "تحت المراجعة"
+                                ? "border-yellow-300 bg-yellow-50 text-yellow-800"
+                                : ""
+                        }`}
                       >
                         {SECURITY_STATUSES.map((status) => (
                           <option key={status} value={status}>
@@ -2586,15 +2976,18 @@ export default function SecurityManagement() {
                       />
                     </FormField>
 
-                    <FormField label="البضاعة المسروقة">
-                      <input
-                        name="stolen_goods"
-                        value={form.stolen_goods}
-                        onChange={handleChange}
-                        placeholder="اسم البضاعة المسروقة"
-                        className="form-input"
-                      />
-                    </FormField>
+                    <div className="md:col-span-2 lg:col-span-2">
+                      <FormField label="البضاعة المسروقة">
+                        <textarea
+                          name="stolen_goods"
+                          value={form.stolen_goods}
+                          onChange={handleChange}
+                          placeholder="اكتب وصف البضاعة المسروقة بالتفصيل..."
+                          rows={5}
+                          className="form-input min-h-32 resize-y leading-7"
+                        />
+                      </FormField>
+                    </div>
 
                     <FormField label="قيمة البضاعة">
                       <input
@@ -2715,6 +3108,7 @@ export default function SecurityManagement() {
           padding: 0.625rem 0.75rem;
           outline: none;
           background: white;
+          transition: border-color 150ms ease, box-shadow 150ms ease;
         }
 
         .form-input:focus {
@@ -2735,8 +3129,17 @@ export default function SecurityManagement() {
         }
 
         .security-table-scroll table {
-          width: max-content;
-          min-width: 2200px;
+          width: 100%;
+          min-width: 950px;
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+          .security-table-scroll *,
+          .form-input {
+            scroll-behavior: auto !important;
+            transition: none !important;
+            animation: none !important;
+          }
         }
       `}</style>
     </div>
@@ -2757,6 +3160,41 @@ function FormField({ label, required = false, children }) {
       </label>
 
       {children}
+    </div>
+  );
+}
+
+function DetailItem({ label, value, mono = false, multiline = false, prominent = false }) {
+  const displayValue =
+    value === null || value === undefined || String(value).trim() === ""
+      ? "-"
+      : String(value);
+
+  return (
+    <div className="min-w-0">
+      <span className="mb-1.5 block text-xs font-semibold text-gray-500">
+        {label}
+      </span>
+
+      <div
+        className={`rounded-lg border border-gray-100 bg-gray-50 px-3 py-2.5 text-sm text-gray-800 ${
+          mono ? "font-mono" : ""
+        } ${
+          multiline
+            ? "min-h-16 whitespace-pre-wrap wrap-break-word leading-7"
+            : "min-h-10 wrap-break-word"
+        } ${prominent ? "font-bold text-gray-950" : ""}`}
+      >
+        {displayValue}
+      </div>
+    </div>
+  );
+}
+
+function EmptyDetails({ message }) {
+  return (
+    <div className="rounded-lg border border-dashed border-gray-300 bg-gray-50 px-4 py-7 text-center text-sm text-gray-500">
+      {message}
     </div>
   );
 }
