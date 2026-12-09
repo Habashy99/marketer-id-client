@@ -42,52 +42,16 @@ const getActiveSupplierPeriod = (supplier, date) =>
       String(b.startDate).localeCompare(String(a.startDate)),
     )[0] || null;
 
-const getSupplierBranchCosts = ({ supplier, productId, date, supplierPrice }) => {
+const getHighestSupplierFactor = ({ supplier, productId, date }) => {
   const period = getActiveSupplierPeriod(supplier, date);
-  if (!period) return { period: null, candidates: [] };
-
-  const baseFactor = Number(
-    period.baseFactors?.[productId] ?? period.productFactors?.[productId],
-  );
-  const baseAdditionalAmount = Number(
-    period.productAdditionalAmounts?.[productId] ?? 0,
-  );
-
-  const overrides = period.overrides?.[productId] || {};
-  const candidates = [];
-
-  const addCandidate = (branchId, factorValue, additionalValue) => {
-    const factor = Number(factorValue);
-    const additionalAmount = Number(additionalValue ?? 0);
-
-    if (!Number.isFinite(factor) || factor <= 0) return;
-    if (!Number.isFinite(additionalAmount)) return;
-
-    // الإضافة قد تكون سالبة؛ المهم أن تكون التكلفة النهائية موجبة.
-    const price = (Number(supplierPrice) + additionalAmount) * factor;
-    if (!Number.isFinite(price) || price <= 0) return;
-
-    candidates.push({
-      branchId: branchId == null ? null : String(branchId),
-      factor,
-      additionalAmount,
-      price,
-    });
-  };
-
-  // الإعداد الأساسي يمثل الفروع التي لا يوجد لها Override خاص.
-  addCandidate(null, baseFactor, baseAdditionalAmount);
-
-  for (const [branchId, override] of Object.entries(overrides)) {
-    addCandidate(
-      branchId,
-      override?.factor ?? baseFactor,
-      override?.additionalAmount ?? baseAdditionalAmount,
-    );
-  }
-
-  candidates.sort((a, b) => b.price - a.price);
-  return { period, candidates };
+  if (!period) return null;
+  const factors = [
+    period.productFactors?.[productId],
+    ...Object.values(period.overrides?.[productId] || {}),
+  ]
+    .map(Number)
+    .filter((value) => Number.isFinite(value) && value > 0);
+  return factors.length ? Math.max(...factors) : null;
 };
 
 /* -------------------------------------------------------------------------- */
@@ -410,24 +374,17 @@ const normalizeProductBarcode = (value) => String(value ?? "").trim();
 /* Ordinary Material Pricing                                                  */
 /* -------------------------------------------------------------------------- */
 
-
 const getMaterialUsageConfig = (material) => {
   if (!material) return null;
 
-  const rawPrice =
-    material.costprice ??
-    material.price ??
-    material.pricePerKg;
+  const rawPrice = material.costprice ?? material.price ?? material.pricePerKg;
 
   const price = Number(rawPrice);
 
   if (!Number.isFinite(price) || price <= 0) return null;
 
   const priceUnit =
-    material.priceUnit ||
-    material.baseUnit ||
-    material.unit ||
-    "عبوة";
+    material.priceUnit || material.baseUnit || material.unit || "عبوة";
 
   return {
     price,
@@ -442,7 +399,6 @@ const getMaterialUsageConfig = (material) => {
             : "سعر العبوة",
   };
 };
-
 
 /* -------------------------------------------------------------------------- */
 /* Ingredient Calculation                                                     */
@@ -467,30 +423,26 @@ const calculateIngredientCost = (draft, material, pricing) => {
 
   const price = Number(pricing.price);
 
-if (draft.calculationType === "weight") {
-  // تحويل وزن العبوة إلى جرام
-  const packageAmount = getUnitBaseValue(
-    draft.packageSize,
-    draft.packageUnit,
-    "weight",
-  );
+  if (draft.calculationType === "weight") {
+    // تحويل وزن العبوة إلى جرام
+    const packageAmount = getUnitBaseValue(
+      draft.packageSize,
+      draft.packageUnit,
+      "weight",
+    );
 
-  // تحويل الكمية المستخدمة إلى جرام
-  const usedAmount = getUnitBaseValue(
-    quantity,
-    draft.unit,
-    "weight",
-  );
+    // تحويل الكمية المستخدمة إلى جرام
+    const usedAmount = getUnitBaseValue(quantity, draft.unit, "weight");
 
-  if (packageAmount <= 0 || usedAmount <= 0) {
-    return 0;
+    if (packageAmount <= 0 || usedAmount <= 0) {
+      return 0;
+    }
+
+    // تكلفة الجرام الواحد × الكمية المستخدمة
+    const pricePerGram = price / packageAmount;
+
+    return pricePerGram * usedAmount;
   }
-
-  // تكلفة الجرام الواحد × الكمية المستخدمة
-  const pricePerGram = price / packageAmount;
-
-  return pricePerGram * usedAmount;
-}
 
   if (draft.calculationType === "volume") {
     const packageAmount = getUnitBaseValue(
@@ -575,9 +527,11 @@ function ManufacturingCost() {
   const [searchedMaterials, setSearchedMaterials] = useState([]);
   const [detailSearchedMaterials, setDetailSearchedMaterials] = useState([]);
   const [catalogHasSearched, setCatalogHasSearched] = useState(false);
-  const [detailCatalogHasSearched, setDetailCatalogHasSearched] = useState(false);
+  const [detailCatalogHasSearched, setDetailCatalogHasSearched] =
+    useState(false);
   const [isSearchingCatalog, setIsSearchingCatalog] = useState(false);
-  const [isSearchingDetailCatalog, setIsSearchingDetailCatalog] = useState(false);
+  const [isSearchingDetailCatalog, setIsSearchingDetailCatalog] =
+    useState(false);
   const [isHydrated, setIsHydrated] = useState(false);
   const [editingFormIngredientId, setEditingFormIngredientId] = useState(null);
   const exchanges = sharedData.exchanges || [];
@@ -601,6 +555,8 @@ function ManufacturingCost() {
   const [barcodeSearchError, setBarcodeSearchError] = useState("");
   const [editingId, setEditingId] = useState(null);
   const [costDate, setCostDate] = useState(getTodayDate());
+  const [packagingCostPerKg, setPackagingCostPerKg] = useState("0");
+  const [hasPackagingCost, setHasPackagingCost] = useState(false);
 
   const [ingredientDraft, setIngredientDraft] = useState({
     ...createEmptyIngredientDraft(),
@@ -618,14 +574,15 @@ function ManufacturingCost() {
   const [isLoadingDetails, setIsLoadingDetails] = useState(false);
   const [detailsError, setDetailsError] = useState("");
   const [editingIngredientId, setEditingIngredientId] = useState(null);
+  const [detailPackagingCostPerKg, setDetailPackagingCostPerKg] = useState("0");
   const [catalogSearch, setCatalogSearch] = useState("");
   const [detailCatalogSearch, setDetailCatalogSearch] = useState("");
   const [detailDraft, setDetailDraft] = useState({
-  ...createEmptyIngredientDraft(),
-  ...getDefaultCalculation(null),
-  supplierId: "",
-  poultryType: "white",
-});
+    ...createEmptyIngredientDraft(),
+    ...getDefaultCalculation(null),
+    supplierId: "",
+    poultryType: "white",
+  });
 
   /* Load all page data from SQL Server API */
   useEffect(() => {
@@ -687,7 +644,12 @@ function ManufacturingCost() {
       .replace(/[ًٌٍَُِّْـ]/g, "")
       .replace(/\s+/g, " ");
 
-  const searchMaterials = async (keyword, setResults, setHasSearched, setLoading) => {
+  const searchMaterials = async (
+    keyword,
+    setResults,
+    setHasSearched,
+    setLoading,
+  ) => {
     const value = String(keyword ?? "").trim();
     if (!value) {
       setResults([]);
@@ -712,7 +674,9 @@ function ManufacturingCost() {
         .map((product) => {
           const barcode = String(product.barcode || "").trim();
           const itemean = String(product.itemean || "").trim();
-          const name = String(product.name || product.product_name || "").trim();
+          const name = String(
+            product.name || product.product_name || "",
+          ).trim();
           const id = barcode || `${itemean}:${product.unit ?? ""}`;
           if (!id || !name) return null;
           return {
@@ -727,8 +691,12 @@ function ManufacturingCost() {
             ).trim(),
             pricePerKg: getDatabaseMaterialPrice(product),
             isPoultry: false,
-            suppliers: Array.isArray(product.suppliers) ? product.suppliers : [],
-            supplierIds: Array.isArray(product.supplierIds) ? product.supplierIds : [],
+            suppliers: Array.isArray(product.suppliers)
+              ? product.suppliers
+              : [],
+            supplierIds: Array.isArray(product.supplierIds)
+              ? product.supplierIds
+              : [],
           };
         })
         .filter(Boolean);
@@ -744,14 +712,14 @@ function ManufacturingCost() {
   const filteredCatalog = rawMaterials;
   const filteredDetailCatalog = detailRawMaterials;
 
-// ثانيًا: تحديد الخامة المختارة
-const selectedDetailMaterial = useMemo(
-  () =>
-    detailRawMaterials.find(
-      (item) => String(item.id) === String(detailDraft.catalogId),
-    ),
-  [detailDraft.catalogId, detailRawMaterials],
-);
+  // ثانيًا: تحديد الخامة المختارة
+  const selectedDetailMaterial = useMemo(
+    () =>
+      detailRawMaterials.find(
+        (item) => String(item.id) === String(detailDraft.catalogId),
+      ),
+    [detailDraft.catalogId, detailRawMaterials],
+  );
   /* Supplier Helpers */
 
   const getSuppliersForMaterial = (material) => {
@@ -936,29 +904,42 @@ const selectedDetailMaterial = useMemo(
       }
 
       // أعلى معامل = معامل الصنف الأساسي أو أعلى override لأي فرع.
-      // نحسب تكلفة كل فرع من زوج المعامل والإضافة الخاص به،
-      // ثم نحتفظ بأعلى تكلفة فعلية لهذا المورد.
-      const branchPricing = getSupplierBranchCosts({
-        supplier,
-        productId: supplierProductId,
-        date: selectedDate,
-        supplierPrice,
-      });
+      const highestFactor =
+        stockPrice?.highestFactor ??
+        getHighestSupplierFactor({
+          supplier,
+          productId: supplierProductId,
+          date: selectedDate,
+        });
 
-      if (!branchPricing.candidates.length) return;
+      if (
+        !Number.isFinite(Number(highestFactor)) ||
+        Number(highestFactor) <= 0
+      ) {
+        return;
+      }
 
-      const selectedBranch = branchPricing.candidates[0];
-      const periodForPricing = branchPricing.period;
+      // المبلغ الإضافي يُضاف إلى سعر المورد أولاً، ثم يُضرب الناتج في المعامل.
+      // مثال: (64 + 0.75) * 1.5 = 97.125
+      const additionalAmount = Number(period.additionalAmount ?? 0);
+      const normalizedAdditionalAmount = Number.isFinite(additionalAmount)
+        ? additionalAmount
+        : 0;
+      const finalPrice =
+        (Number(supplierPrice) + normalizedAdditionalAmount) * highestFactor;
+
+      if (!Number.isFinite(finalPrice) || finalPrice <= 0) {
+        return;
+      }
 
       validCandidates.push({
         supplier,
         supplierId,
         supplierPrice: Number(supplierPrice),
-        additionalAmount: selectedBranch.additionalAmount,
-        factor: selectedBranch.factor,
-        branchId: selectedBranch.branchId,
-        price: selectedBranch.price,
-        period: periodForPricing,
+        additionalAmount: normalizedAdditionalAmount,
+        factor: highestFactor,
+        price: finalPrice,
+        period,
       });
     });
 
@@ -970,8 +951,16 @@ const selectedDetailMaterial = useMemo(
       };
     }
 
-    // اختيار المورد صاحب أعلى تكلفة فعلية، وليس أعلى معامل فقط.
-    validCandidates.sort((a, b) => b.price - a.price);
+    // اختيار المورد صاحب أعلى معامل.
+    // عند تساوي المعامل نختار الأعلى في السعر النهائي.
+
+    validCandidates.sort((a, b) => {
+      if (b.factor !== a.factor) {
+        return b.factor - a.factor;
+      }
+
+      return b.price - a.price;
+    });
 
     const selectedCandidate = validCandidates[0];
 
@@ -984,7 +973,6 @@ const selectedDetailMaterial = useMemo(
       supplierPrice: selectedCandidate.supplierPrice,
       additionalAmount: selectedCandidate.additionalAmount,
       factor: selectedCandidate.factor,
-      branchId: selectedCandidate.branchId,
 
       supplier: selectedCandidate.supplier,
       supplierId: selectedCandidate.supplierId,
@@ -1013,9 +1001,9 @@ const selectedDetailMaterial = useMemo(
     onQueryChange,
   ) => {
     const material =
-  materialFromCatalog ||
-  draft.selectedMaterial ||
-  catalog.find((item) => String(item.id) === String(draft.catalogId));
+      materialFromCatalog ||
+      draft.selectedMaterial ||
+      catalog.find((item) => String(item.id) === String(draft.catalogId));
 
     const updateDraft = (changes) => {
       setDraft((previous) => ({
@@ -1053,7 +1041,11 @@ const selectedDetailMaterial = useMemo(
                 setCatalogKeyword(event.target.value);
                 onQueryChange();
                 if (draft.catalogId) {
-                  setDraft((previous) => ({ ...previous, catalogId: "", selectedMaterial: null }));
+                  setDraft((previous) => ({
+                    ...previous,
+                    catalogId: "",
+                    selectedMaterial: null,
+                  }));
                 }
               }}
               onKeyDown={(event) => {
@@ -1080,7 +1072,8 @@ const selectedDetailMaterial = useMemo(
             <div className="mt-2 max-h-64 overflow-y-auto rounded-xl border border-slate-200 bg-white shadow-lg">
               {catalog.length ? (
                 catalog.slice(0, 50).map((item) => {
-                  const isSelected = String(draft.catalogId) === String(item.id);
+                  const isSelected =
+                    String(draft.catalogId) === String(item.id);
                   return (
                     <button
                       key={item.id}
@@ -1095,16 +1088,26 @@ const selectedDetailMaterial = useMemo(
                         setCatalogKeyword("");
                       }}
                       className={`flex w-full items-center justify-between gap-3 border-b border-slate-100 px-4 py-3 text-right text-sm last:border-b-0 hover:bg-orange-50 ${
-                        isSelected ? "bg-orange-50 text-orange-800" : "text-slate-700"
+                        isSelected
+                          ? "bg-orange-50 text-orange-800"
+                          : "text-slate-700"
                       }`}
                     >
                       <span className="min-w-0">
-                        <span className="block truncate font-bold">{item.name}</span>
+                        <span className="block truncate font-bold">
+                          {item.name}
+                        </span>
                         <span className="mt-1 block text-xs text-slate-500">
-                          الباركود: {item.barcode || item.itemean || item.code || "غير متاح"}
+                          الباركود:{" "}
+                          {item.barcode ||
+                            item.itemean ||
+                            item.code ||
+                            "غير متاح"}
                         </span>
                       </span>
-                      {isSelected && <span className="shrink-0 text-orange-600">✓</span>}
+                      {isSelected && (
+                        <span className="shrink-0 text-orange-600">✓</span>
+                      )}
                     </button>
                   );
                 })
@@ -1424,11 +1427,11 @@ const selectedDetailMaterial = useMemo(
               ) : (
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                   <div>
-                  <p className="text-xs text-slate-500">
-  {pricing?.isPoultry
-    ? pricing.priceLabel
-    : `سعر الوحدة (${pricing?.priceUnit || "غير محدد"})`}
-</p>
+                    <p className="text-xs text-slate-500">
+                      {pricing?.isPoultry
+                        ? pricing.priceLabel
+                        : `سعر الوحدة (${pricing?.priceUnit || "غير محدد"})`}
+                    </p>
 
                     <p className="mt-1 font-extrabold text-slate-800">
                       {pricing ? money(pricing.price) : "—"} جنيه
@@ -1669,7 +1672,7 @@ const selectedDetailMaterial = useMemo(
   /* Product Calculations */
 
   const calculateProduct = (product, productIngredients) => {
-    const totalCost = productIngredients.reduce(
+    const rawTotalCost = productIngredients.reduce(
       (sum, item) => sum + Number(item.totalCost || 0),
       0,
     );
@@ -1683,11 +1686,26 @@ const selectedDetailMaterial = useMemo(
       return sum + (Number.isFinite(quantityKg) ? quantityKg : 0);
     }, 0);
 
-    const costPerKg = totalQuantityKg > 0 ? totalCost / totalQuantityKg : 0;
+    const parsedPackagingCost = Number(product.packagingCostPerKg ?? 0);
+    const packagingCostPerKg =
+      Number.isFinite(parsedPackagingCost) && parsedPackagingCost >= 0
+        ? parsedPackagingCost
+        : 0;
+    // تكلفة كيلو الخامات فقط قبل التعبئة.
+    const rawCostPerKg =
+      totalQuantityKg > 0 ? rawTotalCost / totalQuantityKg : 0;
+
+    // التعبئة تضاف إلى تكلفة الكيلو النهائي فقط.
+    const costPerKg = rawCostPerKg + packagingCostPerKg;
+
+    // إجمالي التكلفة يظل مجموع تكاليف الخامات ولا يتأثر بالتعبئة.
+    const totalCost = rawTotalCost;
 
     return {
       ...product,
       ingredients: productIngredients,
+      rawTotalCost,
+      packagingCostPerKg,
       totalCost,
       totalQuantityKg,
       costPerKg,
@@ -1723,75 +1741,81 @@ const selectedDetailMaterial = useMemo(
     setDetailCatalogHasSearched(false);
   };
 
+  const openDetailsModal = async (product) => {
+    if (!product?.id) return;
 
-const openDetailsModal = async (product) => {
-  if (!product?.id) return;
+    const hasCachedDetails = Array.isArray(product.ingredients);
 
-  const hasCachedDetails = Array.isArray(product.ingredients);
-
-  // تجهيز البيانات الموجودة بالفعل
-  const cachedDetails = {
-    ...product,
-    ingredients: hasCachedDetails ? product.ingredients : [],
-  };
-
-  setSelectedProductId(product.id);
-  setDetailsError("");
-  resetDetailDraft();
-
-  // عرض البيانات فورًا لو موجودة
-  setSelectedProductDetails(
-    hasCachedDetails ? cachedDetails : null,
-  );
-
-  // لا تظهر شاشة التحميل إذا كانت المكونات محملة مسبقًا
-  setIsLoadingDetails(!hasCachedDetails);
-
-  try {
-    const result = await requestData(
-      `manufacturing-cost/products/${product.id}`,
-    );
-
-    const details =
-      result?.product || result?.data?.product || result?.data || null;
-
-    if (!details || String(details.id) !== String(product.id)) {
-      throw new Error("لم يتم العثور على تفاصيل المنتج أو مكوناته.");
-    }
-
-    const normalizedDetails = {
+    // تجهيز البيانات الموجودة بالفعل
+    const cachedDetails = {
       ...product,
-      ...details,
-      ingredients: Array.isArray(details.ingredients)
-        ? details.ingredients
-        : [],
+      ingredients: hasCachedDetails ? product.ingredients : [],
     };
 
-    setSelectedProductDetails(normalizedDetails);
+    setSelectedProductId(product.id);
+    setDetailsError("");
+    resetDetailDraft();
 
-    setProducts((previous) =>
-      previous.map((item) =>
-        String(item.id) === String(product.id)
-          ? { ...item, ...normalizedDetails }
-          : item,
-      ),
-    );
-  } catch (error) {
-    console.error("Failed to load manufactured product details:", error);
+    // عرض البيانات فورًا لو موجودة
+    setSelectedProductDetails(hasCachedDetails ? cachedDetails : null);
 
-    // لا نعرض خطأ إذا كانت لدينا بيانات سابقة صالحة
-    if (!hasCachedDetails) {
-      setDetailsError(error.message || "تعذر تحميل مكونات المنتج.");
+    // لا تظهر شاشة التحميل إذا كانت المكونات محملة مسبقًا
+    setIsLoadingDetails(!hasCachedDetails);
+
+    try {
+      const result = await requestData(
+        `manufacturing-cost/products/${product.id}`,
+      );
+
+      const details =
+        result?.product || result?.data?.product || result?.data || null;
+
+      if (!details || String(details.id) !== String(product.id)) {
+        throw new Error("لم يتم العثور على تفاصيل المنتج أو مكوناته.");
+      }
+
+      const parsedDetailsPackagingCost = Number(
+        details.packagingCostPerKg ?? 0,
+      );
+      const normalizedDetails = {
+        ...product,
+        ...details,
+        packagingCostPerKg:
+          Number.isFinite(parsedDetailsPackagingCost) &&
+          parsedDetailsPackagingCost > 0
+            ? parsedDetailsPackagingCost
+            : 0,
+        ingredients: Array.isArray(details.ingredients)
+          ? details.ingredients
+          : [],
+      };
+
+      setSelectedProductDetails(normalizedDetails);
+      setDetailPackagingCostPerKg(String(normalizedDetails.packagingCostPerKg));
+
+      setProducts((previous) =>
+        previous.map((item) =>
+          String(item.id) === String(product.id)
+            ? { ...item, ...normalizedDetails }
+            : item,
+        ),
+      );
+    } catch (error) {
+      console.error("Failed to load manufactured product details:", error);
+
+      // لا نعرض خطأ إذا كانت لدينا بيانات سابقة صالحة
+      if (!hasCachedDetails) {
+        setDetailsError(error.message || "تعذر تحميل مكونات المنتج.");
+      }
+    } finally {
+      setIsLoadingDetails(false);
     }
-  } finally {
-    setIsLoadingDetails(false);
-  }
-};
-
+  };
 
   const closeDetailsModal = () => {
     setSelectedProductId(null);
     setSelectedProductDetails(null);
+    setDetailPackagingCostPerKg("0");
     setIsLoadingDetails(false);
     setDetailsError("");
     resetDetailDraft();
@@ -1810,6 +1834,8 @@ const openDetailsModal = async (product) => {
     setIngredients([]);
     setEditingId(null);
     setCostDate(getTodayDate());
+    setPackagingCostPerKg("0");
+    setHasPackagingCost(false);
     resetIngredientDraft();
   };
 
@@ -1835,7 +1861,7 @@ const openDetailsModal = async (product) => {
 
   /* Main Form Calculations */
 
-  const totalCost = useMemo(
+  const rawTotalCost = useMemo(
     () =>
       ingredients.reduce(
         (total, item) => total + Number(item.totalCost || 0),
@@ -1857,7 +1883,18 @@ const openDetailsModal = async (product) => {
     [ingredients],
   );
 
-  const costPerKg = totalQuantityKg > 0 ? totalCost / totalQuantityKg : 0;
+  const parsedPackagingCostPerKg = Number(packagingCostPerKg);
+  const normalizedPackagingCostPerKg =
+    Number.isFinite(parsedPackagingCostPerKg) && parsedPackagingCostPerKg >= 0
+      ? parsedPackagingCostPerKg
+      : 0;
+  const activePackagingCostPerKg = hasPackagingCost
+    ? normalizedPackagingCostPerKg
+    : 0;
+  const rawCostPerKg = totalQuantityKg > 0 ? rawTotalCost / totalQuantityKg : 0;
+  const costPerKg = rawCostPerKg + activePackagingCostPerKg;
+  // إجمالي التكلفة يعرض تكلفة الخامات فقط؛ التعبئة تؤثر على تكلفة الكيلو فقط.
+  const totalCost = rawTotalCost;
 
   /* Products and Statistics */
 
@@ -2151,6 +2188,25 @@ const openDetailsModal = async (product) => {
     }
 
     const { material, isPoultry, barcode, name } = pendingBaseProduct;
+    const baseBarcode = normalizeProductBarcode(material?.barcode || barcode);
+
+    // منع تكرار المنتج الأساسي باستخدام الباركود فقط، وليس Itemean.
+    // نسمح باستبدال المنتج الأساسي السابق، لكن لا نسمح بتكراره كمكون عادي.
+    const duplicateBase = baseBarcode
+      ? ingredients.find(
+          (item) =>
+            !item.isBaseProduct &&
+            normalizeProductBarcode(item.barcode) === baseBarcode,
+        )
+      : null;
+
+    if (duplicateBase) {
+      setBarcodeSearchError(
+        `المنتج "${duplicateBase.name}" مضاف بالفعل بنفس الباركود (${baseBarcode}).`,
+      );
+      return;
+    }
+
     const draft = {
       ...getDraftForMaterial(material),
       catalogId: String(material.id),
@@ -2207,6 +2263,24 @@ const openDetailsModal = async (product) => {
       return;
     }
 
+    // التحقق من وجود المكون بالباركود فقط.
+    // لا نستخدم Itemean كبديل حتى لو كان الباركود غير متاح.
+    const newBarcode = normalizeProductBarcode(newIngredient.barcode);
+    if (newBarcode) {
+      const duplicateIngredient = ingredients.find(
+        (item) =>
+          String(item.id) !== String(editingFormIngredientId ?? "") &&
+          normalizeProductBarcode(item.barcode) === newBarcode,
+      );
+
+      if (duplicateIngredient) {
+        alert(
+          `المنتج "${duplicateIngredient.name}" مضاف بالفعل بنفس الباركود (${newBarcode}).`,
+        );
+        return;
+      }
+    }
+
     if (editingFormIngredientId !== null) {
       // تحديث المكون الموجود بدل إضافة مكون جديد
       setIngredients((prev) =>
@@ -2241,7 +2315,6 @@ const openDetailsModal = async (product) => {
   };
 
   const editIngredient = (item) => {
-    
     const ingredientId = item.ingredientProductId ?? item.costProductId;
 
     // البحث في نتائج البحث إن كانت متاحة
@@ -2268,22 +2341,22 @@ const openDetailsModal = async (product) => {
       price: item.unitPrice ?? 0,
       costprice: item.unitPrice ?? 0,
     };
-   console.log(
-  "MATERIAL PRICE DETAILS:",
-  JSON.stringify(
-    {
-      name: material?.name,
-      barcode: material?.barcode,
-      price: material?.price,
-      costprice: material?.costprice,
-      priceUnit: material?.priceUnit,
-      baseUnit: material?.baseUnit,
-      pricePerKg: material?.pricePerKg,
-    },
-    null,
-    2
-  )
-);
+    console.log(
+      "MATERIAL PRICE DETAILS:",
+      JSON.stringify(
+        {
+          name: material?.name,
+          barcode: material?.barcode,
+          price: material?.price,
+          costprice: material?.costprice,
+          priceUnit: material?.priceUnit,
+          baseUnit: material?.baseUnit,
+          pricePerKg: material?.pricePerKg,
+        },
+        null,
+        2,
+      ),
+    );
     if (!material.name) {
       alert("بيانات الخامة غير مكتملة ولا يمكن تعديلها");
       return;
@@ -2349,6 +2422,7 @@ const openDetailsModal = async (product) => {
         baseProductId: String(baseProductId),
         baseProductName: baseProductName || baseProductSearch,
         costDate,
+        packagingCostPerKg: activePackagingCostPerKg,
       },
       [...ingredients],
     );
@@ -2403,6 +2477,8 @@ const openDetailsModal = async (product) => {
     );
 
     setIngredients((product.ingredients || []).map((item) => ({ ...item })));
+    setPackagingCostPerKg(String(product.packagingCostPerKg ?? 0));
+    setHasPackagingCost(Number(product.packagingCostPerKg ?? 0) > 0);
 
     setCostDate(product.costDate || getTodayDate());
 
@@ -2426,10 +2502,33 @@ const openDetailsModal = async (product) => {
 
   /* Modal: Components Details */
 
-  const updateSelectedProduct = async (updatedIngredients) => {
+  const updateSelectedProduct = async (
+    updatedIngredients,
+    nextPackagingCostPerKg,
+  ) => {
     if (!selectedProduct) return false;
 
-    const updated = calculateProduct(selectedProduct, updatedIngredients);
+    // لو لم يتم تمرير قيمة التعبئة صراحةً، استخدم القيمة الحالية من تفاصيل المنتج.
+    const currentPackagingCost =
+      nextPackagingCostPerKg !== undefined && nextPackagingCostPerKg !== null
+        ? nextPackagingCostPerKg
+        : (detailPackagingCostPerKg ?? selectedProduct.packagingCostPerKg ?? 0);
+
+    const parsedPackagingCost = Number(currentPackagingCost);
+
+    if (!Number.isFinite(parsedPackagingCost) || parsedPackagingCost < 0) {
+      alert("أدخل تكلفة تعبئة صحيحة ولا تقل عن صفر");
+      return false;
+    }
+
+    const updated = calculateProduct(
+      {
+        ...selectedProduct,
+        packagingCostPerKg: parsedPackagingCost,
+      },
+      updatedIngredients,
+    );
+
     setIsSaving(true);
 
     try {
@@ -2438,10 +2537,13 @@ const openDetailsModal = async (product) => {
         "PUT",
         updated,
       );
+
       const saved = result?.product || result?.data?.product || {};
+
       const normalizedSaved = {
         ...updated,
         ...saved,
+        packagingCostPerKg: parsedPackagingCost,
         ingredients: Array.isArray(saved.ingredients)
           ? saved.ingredients
           : updatedIngredients,
@@ -2450,12 +2552,19 @@ const openDetailsModal = async (product) => {
       setProducts((previous) =>
         previous.map((item) =>
           String(item.id) === String(selectedProductId)
-            ? { ...item, ...normalizedSaved }
+            ? {
+                ...item,
+                ...normalizedSaved,
+                packagingCostPerKg: parsedPackagingCost,
+              }
             : item,
         ),
       );
+
       setSelectedProductDetails(normalizedSaved);
+      setDetailPackagingCostPerKg(String(parsedPackagingCost));
       setDetailsError("");
+
       return true;
     } catch (error) {
       alert(error.message || "تعذر حفظ تعديلات المكونات");
@@ -2510,9 +2619,8 @@ const openDetailsModal = async (product) => {
     if (saved) resetDetailDraft();
   };
 
-const editDetailIngredient = (item) => {
-  const material =
-    rawMaterials.find(
+  const editDetailIngredient = (item) => {
+    const material = rawMaterials.find(
       (entry) =>
         String(entry.id) === String(item.ingredientProductId) ||
         String(entry.barcode || "").trim() ===
@@ -2532,29 +2640,29 @@ const editDetailIngredient = (item) => {
       supplierIds: [],
     };
 
-  setEditingIngredientId(item.id);
+    setEditingIngredientId(item.id);
 
-  setDetailDraft({
-    ...getDefaultCalculation(material),
-    catalogId: String(material.id),
-    selectedMaterial: material,
-    quantity: String(item.quantity ?? ""),
-    unit: item.unit || "جرام",
-    supplierId: item.supplierId || "",
-    poultryType: item.poultryType || "white",
-    calculationType: item.calculationType || "weight",
-    packageSize: item.packageSize ?? "",
-    packageUnit: item.packageUnit || "جرام",
-    pieceMode: item.pieceMode || "weight",
-    packagePieces: item.packagePieces || "1",
-    pieceWeight: item.pieceWeight || "",
-    pieceWeightUnit: item.pieceWeightUnit || "جرام",
-  });
+    setDetailDraft({
+      ...getDefaultCalculation(material),
+      catalogId: String(material.id),
+      selectedMaterial: material,
+      quantity: String(item.quantity ?? ""),
+      unit: item.unit || "جرام",
+      supplierId: item.supplierId || "",
+      poultryType: item.poultryType || "white",
+      calculationType: item.calculationType || "weight",
+      packageSize: item.packageSize ?? "",
+      packageUnit: item.packageUnit || "جرام",
+      pieceMode: item.pieceMode || "weight",
+      packagePieces: item.packagePieces || "1",
+      pieceWeight: item.pieceWeight || "",
+      pieceWeightUnit: item.pieceWeightUnit || "جرام",
+    });
 
-  setDetailCatalogSearch("");
-  setDetailSearchedMaterials([]);
-  setDetailCatalogHasSearched(false);
-};
+    setDetailCatalogSearch("");
+    setDetailSearchedMaterials([]);
+    setDetailCatalogHasSearched(false);
+  };
   const removeDetailIngredient = async (id) => {
     if (!window.confirm("هل تريد حذف هذا المكون من المنتج؟")) return;
 
@@ -2959,10 +3067,19 @@ const editDetailIngredient = (item) => {
                   catalogSearch,
                   setCatalogSearch,
                   costDate,
-                  () => searchMaterials(catalogSearch, setSearchedMaterials, setCatalogHasSearched, setIsSearchingCatalog),
+                  () =>
+                    searchMaterials(
+                      catalogSearch,
+                      setSearchedMaterials,
+                      setCatalogHasSearched,
+                      setIsSearchingCatalog,
+                    ),
                   catalogHasSearched,
                   isSearchingCatalog,
-                  () => { setSearchedMaterials([]); setCatalogHasSearched(false); },
+                  () => {
+                    setSearchedMaterials([]);
+                    setCatalogHasSearched(false);
+                  },
                 )}
 
                 <button
@@ -2995,14 +3112,69 @@ const editDetailIngredient = (item) => {
               {/* Ingredients Table */}
 
               <div className="mb-7 overflow-hidden rounded-xl border border-slate-200">
-                <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-50 px-4 py-4">
-                  <h3 className="font-extrabold text-slate-800">
-                    مكونات المنتج
-                  </h3>
+                <div className="flex flex-col gap-3 bg-slate-50 px-4 py-4 lg:flex-row lg:items-center lg:justify-between">
+                  <div className="flex items-center gap-3">
+                    <h3 className="font-extrabold text-slate-800">
+                      مكونات المنتج
+                    </h3>
+                    <span className="rounded-lg bg-white px-3 py-1.5 text-xs font-bold text-slate-600 shadow-sm">
+                      {ingredients.length +
+                        (hasPackagingCost && normalizedPackagingCostPerKg > 0
+                          ? 1
+                          : 0)}{" "}
+                      مكون
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-end gap-2">
+                    <label className="min-w-48 flex-1 text-xs font-bold text-slate-600">
+                      تكلفة التعبئة لكل كيلو (جنيه)
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.001"
+                        inputMode="decimal"
+                        value={packagingCostPerKg}
+                        onChange={(event) =>
+                          setPackagingCostPerKg(event.target.value)
+                        }
+                        placeholder="مثال: 2"
+                        className={`${inputClass} mt-1`}
+                      />
+                    </label>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const value = Number(packagingCostPerKg);
 
-                  <span className="rounded-lg bg-white px-3 py-1.5 text-xs font-bold text-slate-600 shadow-sm">
-                    {ingredients.length} مكون
-                  </span>
+                        if (!Number.isFinite(value) || value < 0) {
+                          alert("أدخل تكلفة تعبئة صحيحة");
+                          return;
+                        }
+
+                        setPackagingCostPerKg(String(value));
+                        setHasPackagingCost(value > 0);
+
+                        if (selectedProduct) {
+                          const saved = await updateSelectedProduct(
+                            selectedProduct.ingredients || [],
+                            value,
+                          );
+
+                          if (!saved) return;
+
+                          alert("تم تحديث تكلفة التعبئة بنجاح");
+                        }
+                      }}
+                      disabled={isSaving}
+                      className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-emerald-600 px-5 text-sm font-bold text-white transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      {isSaving
+                        ? "جارٍ الحفظ..."
+                        : hasPackagingCost
+                          ? "تحديث التعبئة"
+                          : "+ إضافة"}
+                    </button>
+                  </div>
                 </div>
 
                 <div className="overflow-x-auto">
@@ -3107,23 +3279,74 @@ const editDetailIngredient = (item) => {
                         </tr>
                       ))}
 
-                      {ingredients.length === 0 && (
-                        <tr>
-                          <td colSpan={9} className="px-4 py-12 text-center">
-                            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-slate-100 text-2xl">
-                              🧂
+                      {hasPackagingCost && normalizedPackagingCostPerKg > 0 && (
+                        <tr className="bg-emerald-50/70">
+                          <td className="border-b border-emerald-100 px-4 py-4 text-sm text-slate-400">
+                            {ingredients.length + 1}
+                          </td>
+                          <td className="border-b border-emerald-100 px-4 py-4 font-bold text-emerald-800">
+                            <div className="flex items-center gap-2">
+                              <span>📦</span>
+                              <span>تكلفة التعبئة</span>
                             </div>
-
-                            <p className="mt-3 font-bold text-slate-600">
-                              لم تتم إضافة مكونات بعد
-                            </p>
-
-                            <p className="mt-1 text-sm text-slate-400">
-                              اختر الخامات من القائمة بالأعلى
-                            </p>
+                            <span className="mt-1 inline-flex rounded-md bg-emerald-100 px-2 py-1 text-[10px] font-bold text-emerald-700">
+                              تكلفة لكل كيلو
+                            </span>
+                          </td>
+                          <td className="border-b border-emerald-100 px-4 py-4 text-sm text-slate-600">
+                            تعبئة المنتج
+                          </td>
+                          <td className="border-b border-emerald-100 px-4 py-4 text-sm text-slate-600">
+                            —
+                          </td>
+                          <td className="border-b border-emerald-100 px-4 py-4 text-sm text-slate-600">
+                            {money(normalizedPackagingCostPerKg)} جنيه / كيلو
+                          </td>
+                          <td className="border-b border-emerald-100 px-4 py-4 text-sm text-slate-400">
+                            —
+                          </td>
+                          <td className="border-b border-emerald-100 px-4 py-4">
+                            <span className="rounded-lg bg-emerald-100 px-3 py-1.5 text-xs font-bold text-emerald-700">
+                              لكل كيلو
+                            </span>
+                          </td>
+                          <td className="border-b border-emerald-100 px-4 py-4 text-sm font-extrabold text-emerald-700">
+                            تُضاف إلى تكلفة الكيلو
+                          </td>
+                          <td className="border-b border-emerald-100 px-4 py-4 text-center">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setHasPackagingCost(false);
+                                setPackagingCostPerKg("0");
+                              }}
+                              className="rounded-lg bg-red-50 px-3 py-2 text-xs font-bold text-red-600 hover:bg-red-100"
+                            >
+                              حذف
+                            </button>
                           </td>
                         </tr>
                       )}
+
+                      {ingredients.length === 0 &&
+                        (!hasPackagingCost ||
+                          normalizedPackagingCostPerKg <= 0) && (
+                          <tr>
+                            <td colSpan={9} className="px-4 py-12 text-center">
+                              <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-slate-100 text-2xl">
+                                🧂
+                              </div>
+
+                              <p className="mt-3 font-bold text-slate-600">
+                                لم تتم إضافة مكونات بعد
+                              </p>
+
+                              <p className="mt-1 text-sm text-slate-400">
+                                أضف الخامات أو تكلفة التعبئة من الأعلى
+                              </p>
+                            </td>
+                          </tr>
+                        )}
                     </tbody>
                   </table>
                 </div>
@@ -3154,7 +3377,7 @@ const editDetailIngredient = (item) => {
 
                   <div className="rounded-xl border border-slate-200 bg-slate-50 p-5">
                     <p className="text-sm font-medium text-slate-500">
-                      إجمالي تكلفة المكونات
+                      إجمالي تكلفة الخامات فقط
                     </p>
 
                     <p className="mt-3 text-2xl font-extrabold text-slate-800">
@@ -3544,10 +3767,19 @@ const editDetailIngredient = (item) => {
                         detailCatalogSearch,
                         setDetailCatalogSearch,
                         selectedProduct.costDate || getTodayDate(),
-                        () => searchMaterials(detailCatalogSearch, setDetailSearchedMaterials, setDetailCatalogHasSearched, setIsSearchingDetailCatalog),
+                        () =>
+                          searchMaterials(
+                            detailCatalogSearch,
+                            setDetailSearchedMaterials,
+                            setDetailCatalogHasSearched,
+                            setIsSearchingDetailCatalog,
+                          ),
                         detailCatalogHasSearched,
                         isSearchingDetailCatalog,
-                        () => { setDetailSearchedMaterials([]); setDetailCatalogHasSearched(false); },
+                        () => {
+                          setDetailSearchedMaterials([]);
+                          setDetailCatalogHasSearched(false);
+                        },
                       )}
 
                       <div className="mt-5 flex flex-wrap gap-3">
@@ -3571,6 +3803,59 @@ const editDetailIngredient = (item) => {
                         )}
                       </div>
                     </form>
+                  </section>
+
+                  {/* Packaging Cost Editor */}
+
+                  <section className="mb-6 rounded-2xl border border-emerald-200 bg-emerald-50/60 p-4 sm:p-5">
+                    <div className="mb-4 flex items-center gap-3">
+                      <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-100 text-xl">
+                        📦
+                      </div>
+                      <div>
+                        <h3 className="font-extrabold text-emerald-900">
+                          تكلفة التعبئة
+                        </h3>
+                        <p className="mt-1 text-xs text-emerald-700">
+                          تعديل تكلفة التعبئة المضافة لكل كيلو من المنتج المصنع
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+                      <label className="flex-1 text-sm font-bold text-slate-700">
+                        تكلفة التعبئة لكل كيلو (جنيه)
+                        <input
+                          type="number"
+                          min="0"
+                          step="0.001"
+                          inputMode="decimal"
+                          value={detailPackagingCostPerKg}
+                          onChange={(event) =>
+                            setDetailPackagingCostPerKg(event.target.value)
+                          }
+                          id="detail-packaging-cost-input"
+                          className={`${inputClass} mt-2`}
+                          placeholder="مثال: 2.50"
+                        />
+                      </label>
+                      <button
+                        type="button"
+                        disabled={isSaving}
+                        onClick={() =>
+                          updateSelectedProduct(
+                            selectedProduct.ingredients || [],
+                            detailPackagingCostPerKg,
+                          )
+                        }
+                        className="rounded-xl bg-emerald-600 px-6 py-3 text-sm font-bold text-white transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        {isSaving ? "جارٍ الحفظ..." : "حفظ تكلفة التعبئة"}
+                      </button>
+                    </div>
+                    <p className="mt-3 text-xs text-slate-500">
+                      تُضاف هذه القيمة مباشرةً إلى تكلفة كل كيلو، ولا تؤثر على
+                      إجمالي كمية الإنتاج.
+                    </p>
                   </section>
 
                   {/* Components Table */}
@@ -3683,24 +3968,121 @@ const editDetailIngredient = (item) => {
                             ),
                           )}
 
-                          {(selectedProduct.ingredients || []).length === 0 && (
-                            <tr>
-                              <td
-                                colSpan={9}
-                                className="px-5 py-14 text-center"
-                              >
-                                <div className="text-4xl">🧂</div>
-
-                                <p className="mt-3 font-bold text-slate-600">
-                                  لا توجد مكونات لهذا المنتج
-                                </p>
-
-                                <p className="mt-1 text-sm text-slate-400">
-                                  يمكنك إضافة مكونات من النموذج بالأعلى
-                                </p>
+                          {Number(selectedProduct.packagingCostPerKg || 0) >
+                            0 && (
+                            <tr className="bg-emerald-50/70">
+                              <td className="border-b border-emerald-100 px-4 py-4 text-sm text-slate-400">
+                                {(selectedProduct.ingredients || []).length + 1}
+                              </td>
+                              <td className="border-b border-emerald-100 px-4 py-4 font-bold text-emerald-800">
+                                📦 تكلفة التعبئة
+                              </td>
+                              <td className="border-b border-emerald-100 px-4 py-4 text-sm text-slate-600">
+                                تعبئة المنتج
+                              </td>
+                              <td className="border-b border-emerald-100 px-4 py-4 text-sm text-slate-600">
+                                —
+                              </td>
+                              <td className="border-b border-emerald-100 px-4 py-4 text-sm text-slate-600">
+                                {money(selectedProduct.packagingCostPerKg)} جنيه
+                                / كيلو
+                              </td>
+                              <td className="border-b border-emerald-100 px-4 py-4 text-sm text-slate-400">
+                                —
+                              </td>
+                              <td className="border-b border-emerald-100 px-4 py-4">
+                                <span className="rounded-lg bg-emerald-100 px-3 py-1.5 text-xs font-bold text-emerald-700">
+                                  لكل كيلو
+                                </span>
+                              </td>
+                              <td className="border-b border-emerald-100 px-4 py-4 text-sm font-extrabold text-emerald-700">
+                                تُضاف إلى تكلفة الكيلو
+                              </td>
+                              <td className="border-b border-emerald-100 px-4 py-4">
+                                <div className="flex items-center justify-center gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setDetailPackagingCostPerKg(
+                                        String(
+                                          selectedProduct.packagingCostPerKg ??
+                                            0,
+                                        ),
+                                      );
+                                      document
+                                        .getElementById(
+                                          "detail-packaging-cost-input",
+                                        )
+                                        ?.scrollIntoView({
+                                          behavior: "smooth",
+                                          block: "center",
+                                        });
+                                      document
+                                        .getElementById(
+                                          "detail-packaging-cost-input",
+                                        )
+                                        ?.focus();
+                                    }}
+                                    className="rounded-lg bg-blue-50 px-3 py-2 text-xs font-bold text-blue-700 hover:bg-blue-100"
+                                  >
+                                    تعديل
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={isSaving}
+                                    onClick={async () => {
+                                      if (
+                                        !window.confirm(
+                                          "هل تريد حذف تكلفة التعبئة من هذا المنتج؟",
+                                        )
+                                      )
+                                        return;
+                                      const saved = await updateSelectedProduct(
+                                        selectedProduct.ingredients || [],
+                                        0,
+                                      );
+                                      if (saved) {
+                                        setDetailPackagingCostPerKg("0");
+                                        setSelectedProductDetails((previous) =>
+                                          previous
+                                            ? {
+                                                ...previous,
+                                                packagingCostPerKg: 0,
+                                              }
+                                            : previous,
+                                        );
+                                        alert("تم حذف تكلفة التعبئة");
+                                      }
+                                    }}
+                                    className="rounded-lg bg-red-50 px-3 py-2 text-xs font-bold text-red-600 hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-50"
+                                  >
+                                    حذف
+                                  </button>
+                                </div>
                               </td>
                             </tr>
                           )}
+
+                          {(selectedProduct.ingredients || []).length === 0 &&
+                            Number(selectedProduct.packagingCostPerKg || 0) <=
+                              0 && (
+                              <tr>
+                                <td
+                                  colSpan={9}
+                                  className="px-5 py-14 text-center"
+                                >
+                                  <div className="text-4xl">🧂</div>
+
+                                  <p className="mt-3 font-bold text-slate-600">
+                                    لا توجد مكونات لهذا المنتج
+                                  </p>
+
+                                  <p className="mt-1 text-sm text-slate-400">
+                                    يمكنك إضافة مكونات من النموذج بالأعلى
+                                  </p>
+                                </td>
+                              </tr>
+                            )}
                         </tbody>
                       </table>
                     </div>
