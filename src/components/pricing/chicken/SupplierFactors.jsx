@@ -305,6 +305,86 @@ function SectionTitle({ title, description, children }) {
   );
 }
 
+function SupplierSearchBar({
+  onSupplierSearch,
+  onProductSearch,
+  onShowAll,
+  inputClass,
+  actionButtonClass,
+}) {
+  // النصوص محلية لهذا المكوّن، لذلك الكتابة لا تعيد رسم صفحة الموردين بالكامل.
+  const [supplierInput, setSupplierInput] = useState("");
+  const [productInput, setProductInput] = useState("");
+
+  const handleSupplierSubmit = (event) => {
+    event.preventDefault();
+    onSupplierSearch(supplierInput.trim());
+  };
+
+  const handleProductSubmit = (event) => {
+    event.preventDefault();
+    onProductSearch(productInput.trim());
+  };
+
+  const handleShowAll = () => {
+    setSupplierInput("");
+    setProductInput("");
+    onShowAll();
+  };
+
+  return (
+    <div className="mb-5 grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
+      <form
+        onSubmit={handleSupplierSubmit}
+        className="flex gap-2 xl:col-span-2"
+      >
+        <input
+          type="text"
+          value={supplierInput}
+          onChange={(event) => setSupplierInput(event.target.value)}
+          placeholder="ابحث باسم المورد أو معرّف المورد..."
+          className={inputClass}
+        />
+
+        <button
+          type="submit"
+          className={`${actionButtonClass} shrink-0 bg-slate-800 text-white hover:bg-slate-900`}
+        >
+          بحث المورد
+        </button>
+      </form>
+
+      <form
+        onSubmit={handleProductSubmit}
+        className="flex gap-2 xl:col-span-2"
+      >
+        <input
+          type="text"
+          value={productInput}
+          onChange={(event) => setProductInput(event.target.value)}
+          placeholder="ابحث باسم المنتج..."
+          className={inputClass}
+        />
+
+        <button
+          type="submit"
+          className={`${actionButtonClass} shrink-0 bg-blue-600 text-white hover:bg-blue-700`}
+        >
+          بحث المنتج
+        </button>
+      </form>
+
+      <button
+        type="button"
+        onClick={handleShowAll}
+        className={`${actionButtonClass} border border-orange-200 bg-orange-50 text-orange-700 hover:bg-orange-100 md:col-span-2 xl:col-span-4`}
+      >
+        عرض جميع الموردين
+      </button>
+    </div>
+  );
+}
+
 /* -------------------------------------------------------------------------- */
 /* Main Component                                                             */
 /* -------------------------------------------------------------------------- */
@@ -329,8 +409,11 @@ function SupplierFactors() {
 
   const [notice, setNotice] = useState(null);
 
-  const [search, setSearch] = useState("");
+  // قيم البحث المعتمدة لا تتغير إلا عند الضغط على زر البحث.
   const [searchedSupplier, setSearchedSupplier] = useState("");
+  const [searchedProduct, setSearchedProduct] = useState("");
+  const [searchResetKey, setSearchResetKey] = useState(0);
+
   const [showAllSuppliers, setShowAllSuppliers] = useState(false);
 
   const [showPeriodForm, setShowPeriodForm] = useState(false);
@@ -393,16 +476,17 @@ function SupplierFactors() {
     (product) => product.key === branchModalTarget?.productKey,
   );
 
-const branchModalPeriod = branchModalSupplier
-  ? getActivePeriod(branchModalSupplier.periods, selectedDate)
-  : null;
+  const branchModalPeriod = branchModalSupplier
+    ? getActivePeriod(branchModalSupplier.periods, selectedDate)
+    : null;
 
   const governorateGroups = useMemo(() => {
     const groups = new Map();
 
     for (const branch of branches) {
       const governorateId =
-        branch.governorateId === null || branch.governorateId === undefined ||
+        branch.governorateId === null ||
+        branch.governorateId === undefined ||
         branch.governorateId === ""
           ? "unknown"
           : String(branch.governorateId);
@@ -563,7 +647,6 @@ const branchModalPeriod = branchModalSupplier
     }
   };
 
-
   useEffect(() => {
     loadSupplierFactors();
     loadBranches();
@@ -608,7 +691,9 @@ const branchModalPeriod = branchModalSupplier
               productId: normalizeId(row.productId),
               type: String(row.type || "white").toLowerCase(),
               marketPrice:
-                row.marketPrice === null || row.marketPrice === undefined || row.marketPrice === ""
+                row.marketPrice === null ||
+                row.marketPrice === undefined ||
+                row.marketPrice === ""
                   ? null
                   : Number(row.marketPrice),
             })),
@@ -652,26 +737,50 @@ const branchModalPeriod = branchModalSupplier
     [suppliers],
   );
 
+  // تطبيق بحث المورد وبحث المنتج معًا عند وجودهما.
   const supplierGroups = useMemo(() => {
     let result = suppliers.map((supplier) => ({
       ...supplier,
       period: getActivePeriod(supplier.periods, selectedDate),
     }));
 
-    if (searchedSupplier.trim()) {
-      const query = normalizeText(searchedSupplier);
+    const supplierQuery = normalizeText(searchedSupplier);
+    const productQuery = normalizeText(searchedProduct);
 
+    // لا تعرض نتائج تلقائيًا قبل البحث أو اختيار عرض جميع الموردين.
+    if (!supplierQuery && !productQuery && !showAllSuppliers) {
+      return [];
+    }
+
+    // البحث باسم المورد أو معرّف المورد.
+    if (supplierQuery) {
       result = result.filter(
         (supplier) =>
-          normalizeText(supplier.name).includes(query) ||
-          normalizeId(supplier.id).includes(query),
+          normalizeText(supplier.name).includes(supplierQuery) ||
+          normalizeId(supplier.id).includes(supplierQuery),
       );
-    } else if (!showAllSuppliers) {
-      result = [];
+    }
+
+    // البحث باسم المنتج، مع الاحتفاظ بالمنتجات المطابقة فقط.
+    if (productQuery) {
+      result = result
+        .map((supplier) => ({
+          ...supplier,
+          products: (supplier.products || []).filter((product) =>
+            normalizeText(product.name).includes(productQuery),
+          ),
+        }))
+        .filter((supplier) => supplier.products.length > 0);
     }
 
     return result;
-  }, [suppliers, selectedDate, searchedSupplier, showAllSuppliers]);
+  }, [
+    suppliers,
+    selectedDate,
+    searchedSupplier,
+    searchedProduct,
+    showAllSuppliers,
+  ]);
 
   const filteredHistory = useMemo(() => {
     const query = normalizeText(searchedHistorySupplier);
@@ -860,15 +969,19 @@ const branchModalPeriod = branchModalSupplier
   /* Search                                                                   */
   /* ------------------------------------------------------------------------ */
 
-  const handleSupplierSearch = (event) => {
-    event.preventDefault();
-    setSearchedSupplier(search.trim());
+  const handleSupplierSearch = (value) => {
+    setSearchedSupplier(value);
+    setShowAllSuppliers(false);
+  };
+
+  const handleProductSearch = (value) => {
+    setSearchedProduct(value);
     setShowAllSuppliers(false);
   };
 
   const handleShowAllSuppliers = () => {
-    setSearch("");
     setSearchedSupplier("");
+    setSearchedProduct("");
     setShowAllSuppliers(true);
   };
 
@@ -1040,7 +1153,8 @@ const branchModalPeriod = branchModalSupplier
 
       setSelectedDate(response.period.startDate);
       setSearchedSupplier("");
-      setSearch("");
+      setSearchedProduct("");
+      setSearchResetKey((current) => current + 1);
       setShowAllSuppliers(true);
       setShowPeriodForm(false);
       setSelectedPeriodFile(null);
@@ -1438,16 +1552,26 @@ const branchModalPeriod = branchModalSupplier
 
           <div className="w-full rounded-lg border border-green-200 bg-green-50 px-2 py-2 text-center">
             <div className="text-[10px] text-slate-500">
-              سعر البورصة: {marketPrice === null ? "غير متاح" : `${formatNumber(marketPrice)} جنيه`}
+              سعر البورصة:{" "}
+              {marketPrice === null
+                ? "غير متاح"
+                : `${formatNumber(marketPrice)} جنيه`}
             </div>
+
             <div className="mt-1 text-[10px] font-semibold text-green-700">
               التكلفة المحسوبة
             </div>
+
             <div className="text-sm font-extrabold text-green-800">
-              {calculatedCost === null ? "-" : `${formatNumber(calculatedCost)} جنيه`}
+              {calculatedCost === null
+                ? "-"
+                : `${formatNumber(calculatedCost)} جنيه`}
             </div>
+
             {marketPricesLoading && (
-              <div className="mt-1 text-[9px] text-slate-400">جارٍ تحميل سعر البورصة...</div>
+              <div className="mt-1 text-[9px] text-slate-400">
+                جارٍ تحميل سعر البورصة...
+              </div>
             )}
           </div>
 
@@ -1517,16 +1641,24 @@ const branchModalPeriod = branchModalSupplier
 
         <span className="mt-1 w-full border-t border-green-200 pt-1 text-center">
           <span className="block text-[9px] text-slate-500">
-            سعر البورصة: {marketPrice === null ? "غير متاح" : formatNumber(marketPrice)}
+            سعر البورصة:{" "}
+            {marketPrice === null ? "غير متاح" : formatNumber(marketPrice)}
           </span>
+
           <span className="mt-0.5 block text-[9px] font-semibold text-green-700">
             التكلفة المحسوبة
           </span>
+
           <span className="block text-xs font-extrabold text-green-800">
-            {calculatedCost === null ? "-" : `${formatNumber(calculatedCost)} جنيه`}
+            {calculatedCost === null
+              ? "-"
+              : `${formatNumber(calculatedCost)} جنيه`}
           </span>
+
           {marketPricesLoading && (
-            <span className="block text-[9px] text-slate-400">جارٍ تحميل السعر...</span>
+            <span className="block text-[9px] text-slate-400">
+              جارٍ تحميل السعر...
+            </span>
           )}
         </span>
 
@@ -2061,35 +2193,15 @@ const branchModalPeriod = branchModalSupplier
               </div>
             </SectionTitle>
 
-            <div className="mb-5 grid grid-cols-1 gap-3 md:grid-cols-3">
-              <form
-                onSubmit={handleSupplierSearch}
-                className="flex gap-2 md:col-span-2"
-              >
-                <input
-                  type="text"
-                  value={search}
-                  onChange={(event) => setSearch(event.target.value)}
-                  placeholder="ابحث باسم المورد أو معرّف المورد..."
-                  className={inputClass}
-                />
-
-                <button
-                  type="submit"
-                  className={`${actionButtonClass} bg-slate-800 text-white hover:bg-slate-900`}
-                >
-                  بحث
-                </button>
-              </form>
-
-              <button
-                type="button"
-                onClick={handleShowAllSuppliers}
-                className={`${actionButtonClass} border border-orange-200 bg-orange-50 text-orange-700 hover:bg-orange-100`}
-              >
-                عرض جميع الموردين
-              </button>
-            </div>
+            {/* Supplier And Product Search */}
+            <SupplierSearchBar
+              key={searchResetKey}
+              onSupplierSearch={handleSupplierSearch}
+              onProductSearch={handleProductSearch}
+              onShowAll={handleShowAllSuppliers}
+              inputClass={inputClass}
+              actionButtonClass={actionButtonClass}
+            />
 
             <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-2">
@@ -2137,8 +2249,8 @@ const branchModalPeriod = branchModalSupplier
                 </h3>
 
                 <p className="mt-2 text-sm text-slate-500">
-                  ابحث عن مورد أو اضغط على عرض جميع الموردين. الموردون والمنتجات
-                  يتم جلبهم من قاعدة البيانات.
+                  ابحث عن مورد أو منتج، أو اضغط على عرض جميع الموردين. الموردون
+                  والمنتجات يتم جلبهم من قاعدة البيانات.
                 </p>
               </div>
             ) : (
@@ -2279,7 +2391,9 @@ const branchModalPeriod = branchModalSupplier
                                 >
                                   <button
                                     type="button"
-                                    onClick={() => openBranchModal(supplier, product)}
+                                    onClick={() =>
+                                      openBranchModal(supplier, product)
+                                    }
                                     className="text-right font-bold text-slate-800 underline decoration-dotted decoration-slate-300 underline-offset-4 transition hover:text-orange-700 hover:decoration-orange-500"
                                     title="عرض وتعديل جميع فروع المنتج"
                                   >
@@ -2794,11 +2908,13 @@ const branchModalPeriod = branchModalSupplier
                 >
                   فروع المنتج: {branchModalProduct?.name || ""}
                 </h2>
+
                 <p className="mt-1 text-xs text-slate-500">
                   {branchModalSupplier?.name || ""} · {branches.length} فرع ·
                   يتم حفظ كل فرع بشكل مستقل
                 </p>
               </div>
+
               <button
                 type="button"
                 onClick={closeBranchModal}
@@ -2812,12 +2928,14 @@ const branchModalPeriod = branchModalSupplier
               <div className="text-sm font-semibold text-slate-700">
                 الفروع حسب المحافظة
               </div>
+
               <select
                 value={selectedGovernorate}
                 onChange={(event) => setSelectedGovernorate(event.target.value)}
                 className="min-w-52 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-orange-400"
               >
                 <option value="all">كل المحافظات ({branches.length})</option>
+
                 {governorateGroups.map((group) => (
                   <option key={group.id} value={group.id}>
                     {group.name} ({group.branches.length})
@@ -2853,6 +2971,7 @@ const branchModalPeriod = branchModalSupplier
                       <h3 className="font-bold text-slate-800">
                         {group.name}
                       </h3>
+
                       <span className="rounded-full bg-white px-3 py-1 text-xs font-semibold text-slate-600">
                         {group.branches.length} فرع
                       </span>
@@ -2869,10 +2988,12 @@ const branchModalPeriod = branchModalSupplier
                               <h4 className="font-bold text-slate-800">
                                 {branch.name}
                               </h4>
+
                               <p className="mt-1 text-[11px] text-slate-400">
                                 كود الفرع: {branch.id}
                               </p>
                             </div>
+
                             {hasBranchOverride(
                               branchModalPeriod,
                               branchModalProduct,
@@ -2883,6 +3004,7 @@ const branchModalPeriod = branchModalSupplier
                               </span>
                             )}
                           </div>
+
                           {renderFactorEditor(
                             branchModalSupplier,
                             branchModalPeriod,

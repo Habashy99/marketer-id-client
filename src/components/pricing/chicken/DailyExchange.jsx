@@ -216,7 +216,10 @@ function DailyExchange() {
   const [loadingProduct, setLoadingProduct] = useState(false);
   const [savingExchange, setSavingExchange] = useState(false);
   const [savingProduct, setSavingProduct] = useState(false);
+
+  // حالة مستقلة لكل عملية تصدير
   const [exportingExcel, setExportingExcel] = useState(false);
+  const [exportingCostExcel, setExportingCostExcel] = useState(false);
 
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
@@ -781,7 +784,7 @@ function DailyExchange() {
   };
 
   /* ---------------------------------------------------------------------- */
-  /* Export Excel                                                           */
+  /* Export Daily Exchange Excel - Selling                                  */
   /* ---------------------------------------------------------------------- */
 
   const exportDailyExchangeExcel = async () => {
@@ -855,6 +858,84 @@ function DailyExchange() {
       }
 
       setExportingExcel(false);
+    }
+  };
+
+  /* ---------------------------------------------------------------------- */
+  /* Export Daily Exchange Cost Excel                                       */
+  /* ---------------------------------------------------------------------- */
+
+  const exportDailyExchangeCostExcel = async () => {
+    if (!date) {
+      setError("من فضلك اختر تاريخ البورصة أولاً.");
+      setSuccess("");
+      return;
+    }
+
+    setExportingCostExcel(true);
+    setError("");
+    setSuccess("");
+
+    let downloadUrl = null;
+
+    try {
+      const query = new URLSearchParams({ date });
+
+      const response = await fetch(
+        `${API_BASE_URL}/daily-exchange/export-cost?${query.toString()}`,
+        {
+          method: "GET",
+          credentials: "include",
+        },
+      );
+
+      if (!response.ok) {
+        const contentType = response.headers.get("content-type");
+        let message = "تعذر تصدير ملف التكلفة.";
+
+        if (contentType?.includes("application/json")) {
+          const result = await response.json();
+          message = result?.message || message;
+        } else {
+          const result = await response.text();
+
+          if (result) {
+            message = result;
+          }
+        }
+
+        throw new Error(message);
+      }
+
+      const blob = await response.blob();
+
+      if (!blob.size) {
+        throw new Error("ملف التصدير فارغ.");
+      }
+
+      downloadUrl = window.URL.createObjectURL(blob);
+
+      const link = document.createElement("a");
+
+      link.href = downloadUrl;
+      link.download = `daily-exchange-cost-${date}.xlsx`;
+      link.style.display = "none";
+
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+
+      setSuccess("تم تصدير ملف التكلفة بنجاح.");
+    } catch (requestError) {
+      setError(
+        requestError.message || "حدث خطأ أثناء تصدير ملف التكلفة.",
+      );
+    } finally {
+      if (downloadUrl) {
+        window.URL.revokeObjectURL(downloadUrl);
+      }
+
+      setExportingCostExcel(false);
     }
   };
 
@@ -1126,6 +1207,7 @@ function DailyExchange() {
           </div>
 
           <div className="grid grid-cols-1 gap-4 p-5 sm:grid-cols-2">
+            {/* Export Selling */}
             <button
               type="button"
               onClick={exportDailyExchangeExcel}
@@ -1146,15 +1228,27 @@ function DailyExchange() {
               </span>
             </button>
 
+            {/* Export Cost */}
             <button
               type="button"
-              className="group flex min-h-16 items-center justify-center gap-3 rounded-xl border border-blue-200 bg-blue-50 px-6 py-4 text-base font-extrabold text-blue-800 shadow-sm transition duration-200 hover:-translate-y-0.5 hover:border-blue-300 hover:bg-blue-100 hover:shadow-md active:translate-y-0"
+              onClick={exportDailyExchangeCostExcel}
+              disabled={exportingCostExcel || !date}
+              title={
+                date
+                  ? `تكلفة بورصة ${formatDate(date)}`
+                  : "اختر تاريخ البورصة أولاً"
+              }
+              className="group flex min-h-16 items-center justify-center gap-3 rounded-xl border border-blue-200 bg-blue-50 px-6 py-4 text-base font-extrabold text-blue-800 shadow-sm transition duration-200 hover:-translate-y-0.5 hover:border-blue-300 hover:bg-blue-100 hover:shadow-md active:translate-y-0 disabled:cursor-not-allowed disabled:opacity-50"
             >
               <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-600 text-xl text-white shadow-sm transition group-hover:scale-105">
                 ⚙️
               </span>
 
-              <span>تنفيذ تكلفة</span>
+              <span>
+                {exportingCostExcel
+                  ? "جاري تنفيذ التكلفة..."
+                  : "تنفيذ تكلفة"}
+              </span>
             </button>
           </div>
         </section>
