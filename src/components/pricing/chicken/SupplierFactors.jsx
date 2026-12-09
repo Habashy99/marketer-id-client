@@ -363,6 +363,11 @@ function SupplierFactors() {
   const [costRegisterLoading, setCostRegisterLoading] = useState(false);
   const [costRegisterError, setCostRegisterError] = useState("");
 
+  // أسعار البورصة المستخدمة للمعاينة في الجدول الرئيسي ونافذة الفروع.
+  // منفصلة عن سجل التكلفة حتى لا تتأثر ببحث سجل التكلفة أو تاريخ بحثه.
+  const [marketPriceRows, setMarketPriceRows] = useState([]);
+  const [marketPricesLoading, setMarketPricesLoading] = useState(false);
+
   const [editingCell, setEditingCell] = useState(null);
   const [editingValue, setEditingValue] = useState("");
   const [editingAdditionalAmount, setEditingAdditionalAmount] = useState("");
@@ -388,9 +393,9 @@ function SupplierFactors() {
     (product) => product.key === branchModalTarget?.productKey,
   );
 
-  const branchModalPeriod = branchModalSupplier
-    ? getActivePeriod(branchModalSupplier.periods, selectedDate)
-    : null;
+const branchModalPeriod = branchModalSupplier
+  ? getActivePeriod(branchModalSupplier.periods, selectedDate)
+  : null;
 
   const governorateGroups = useMemo(() => {
     const groups = new Map();
@@ -402,13 +407,17 @@ function SupplierFactors() {
           ? "unknown"
           : String(branch.governorateId);
 
-     if (!groups.has(governorateId)) {
-  groups.set(governorateId, {
-    id: governorateId,
-    name: String(branch.governorateName || "").trim() || "محافظة غير محددة",
-    branches: [],
-  });
-}
+      if (!groups.has(governorateId)) {
+        groups.set(governorateId, {
+          id: governorateId,
+          name:
+            branch.governorateName ||
+            (governorateId === "unknown"
+              ? "محافظة غير محددة"
+              : `المحافظة رقم ${governorateId}`),
+          branches: [],
+        });
+      }
 
       groups.get(governorateId).branches.push(branch);
     }
@@ -554,6 +563,7 @@ function SupplierFactors() {
     }
   };
 
+
   useEffect(() => {
     loadSupplierFactors();
     loadBranches();
@@ -568,6 +578,58 @@ function SupplierFactors() {
 
     return () => clearTimeout(timeout);
   }, [showStockRegister, stockSearchDate, stockSearch]);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    const load = async () => {
+      if (!selectedDate) {
+        setMarketPriceRows([]);
+        setMarketPricesLoading(false);
+        return;
+      }
+
+      setMarketPricesLoading(true);
+
+      try {
+        const params = new URLSearchParams({ date: selectedDate, search: "" });
+        const response = await sendHttpReq(
+          `supplier-factors/cost-register?${params.toString()}`,
+        );
+
+        if (!response?.success) {
+          throw new Error(response?.message || "تعذر تحميل أسعار البورصة");
+        }
+
+        if (!cancelled) {
+          setMarketPriceRows(
+            (response.rows || []).map((row) => ({
+              supplierId: normalizeId(row.supplierId),
+              productId: normalizeId(row.productId),
+              type: String(row.type || "white").toLowerCase(),
+              marketPrice:
+                row.marketPrice === null || row.marketPrice === undefined || row.marketPrice === ""
+                  ? null
+                  : Number(row.marketPrice),
+            })),
+          );
+        }
+      } catch (error) {
+        if (!cancelled) {
+          setMarketPriceRows([]);
+          console.error("Failed to load market prices:", error);
+        }
+      } finally {
+        if (!cancelled) setMarketPricesLoading(false);
+      }
+    };
+
+    load();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedDate]);
 
   /* ------------------------------------------------------------------------ */
   /* Derived Data                                                             */
@@ -731,6 +793,67 @@ function SupplierFactors() {
       period.additionalAmountOverrides?.[key]?.[branchId] !== null;
 
     return hasFactor || hasAmount;
+  };
+
+  const marketPriceLookup = useMemo(() => {
+    const lookup = new Map();
+    const duplicates = new Set();
+
+    marketPriceRows.forEach((row) => {
+      const key = `${row.supplierId}:${row.productId}:${row.type}`;
+
+      if (lookup.has(key)) {
+        duplicates.add(key);
+      } else {
+        lookup.set(key, row.marketPrice);
+      }
+    });
+
+    // لا نعرض تكلفة إذا أعاد المصدر أكثر من سعر لنفس المورد والمنتج والنوع.
+    duplicates.forEach((key) => lookup.set(key, null));
+
+    return lookup;
+  }, [marketPriceRows]);
+
+  const getProductMarketPrice = (supplier, period, product) => {
+    if (!supplier || !period || !product) return null;
+
+    const supplierId = normalizeId(supplier.id);
+    const productId = normalizeId(product.id ?? product.productId);
+    const productType = String(
+      getPeriodProductType(period, product) || "white",
+    ).toLowerCase();
+    const key = `${supplierId}:${productId}:${productType}`;
+    const price = marketPriceLookup.get(key);
+
+    return Number.isFinite(price) ? price : null;
+  };
+
+  const calculateCostPreview = (
+    marketPrice,
+    factor,
+    additionalAmount,
+    calculationMethod,
+  ) => {
+    if (marketPrice === null || marketPrice === undefined) return null;
+
+    const price = Number(marketPrice);
+    const factorValue = Number(factor);
+    const amountValue = additionalAmount === "" ? 0 : Number(additionalAmount);
+
+    if (
+      !Number.isFinite(price) ||
+      !Number.isFinite(factorValue) ||
+      factorValue <= 0 ||
+      !Number.isFinite(amountValue)
+    ) {
+      return null;
+    }
+
+    return normalizeCalculationMethod(calculationMethod) ===
+      "FACTOR_THEN_AMOUNT"
+      ? price * factorValue + amountValue
+      : (price + amountValue) * factorValue;
   };
 
   /* ------------------------------------------------------------------------ */
@@ -1230,6 +1353,22 @@ function SupplierFactors() {
 
     const factorValue = getFactor(period, product, branch);
     const additionalAmountValue = getAdditionalAmount(period, product, branch);
+    const marketPrice = getProductMarketPrice(supplier, period, product);
+    const calculationMethod = getCalculationMethod(period, product);
+
+    const previewFactor = isEditing ? editingValue : factorValue;
+    const previewAdditionalAmount = isEditing
+      ? editingAdditionalAmount
+      : additionalAmountValue;
+    const previewCalculationMethod =
+      isEditing && !branch ? editingCalculationMethod : calculationMethod;
+
+    const calculatedCost = calculateCostPreview(
+      marketPrice,
+      previewFactor,
+      previewAdditionalAmount,
+      previewCalculationMethod,
+    );
 
     const hasOverride = branch
       ? hasBranchOverride(period, product, branch)
@@ -1297,6 +1436,21 @@ function SupplierFactors() {
             </div>
           )}
 
+          <div className="w-full rounded-lg border border-green-200 bg-green-50 px-2 py-2 text-center">
+            <div className="text-[10px] text-slate-500">
+              سعر البورصة: {marketPrice === null ? "غير متاح" : `${formatNumber(marketPrice)} جنيه`}
+            </div>
+            <div className="mt-1 text-[10px] font-semibold text-green-700">
+              التكلفة المحسوبة
+            </div>
+            <div className="text-sm font-extrabold text-green-800">
+              {calculatedCost === null ? "-" : `${formatNumber(calculatedCost)} جنيه`}
+            </div>
+            {marketPricesLoading && (
+              <div className="mt-1 text-[9px] text-slate-400">جارٍ تحميل سعر البورصة...</div>
+            )}
+          </div>
+
           <div className="flex flex-wrap items-center justify-center gap-1">
             <button
               type="button"
@@ -1360,6 +1514,21 @@ function SupplierFactors() {
             {getCalculationMethodLabel(getCalculationMethod(period, product))}
           </span>
         )}
+
+        <span className="mt-1 w-full border-t border-green-200 pt-1 text-center">
+          <span className="block text-[9px] text-slate-500">
+            سعر البورصة: {marketPrice === null ? "غير متاح" : formatNumber(marketPrice)}
+          </span>
+          <span className="mt-0.5 block text-[9px] font-semibold text-green-700">
+            التكلفة المحسوبة
+          </span>
+          <span className="block text-xs font-extrabold text-green-800">
+            {calculatedCost === null ? "-" : `${formatNumber(calculatedCost)} جنيه`}
+          </span>
+          {marketPricesLoading && (
+            <span className="block text-[9px] text-slate-400">جارٍ تحميل السعر...</span>
+          )}
+        </span>
 
         {branch && hasOverride && (
           <span className="text-[9px] font-bold">● تعديل فرع</span>

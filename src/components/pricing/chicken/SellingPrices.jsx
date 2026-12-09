@@ -187,6 +187,17 @@ const normalizeSupplier = (supplier) => ({
   factor: toNumber(
     supplier.appliedFactor ?? supplier.highestFactor ?? supplier.baseFactor,
   ),
+
+  // التكلفة الإضافية الخاصة بالمورد
+  // في حالة عدم وجودها يتم عرض صفر
+  additionalAmount:
+    toNumber(
+      supplier.appliedAdditionalAmount ??
+        supplier.additionalAmount ??
+        supplier.baseAdditionalAmount ??
+        supplier.highestAdditionalAmount,
+    ) ?? 0,
+
   cost: toNumber(supplier.cost),
   isManufacturingCost: Boolean(supplier.isManufacturingCost),
 });
@@ -200,11 +211,16 @@ const normalizeCostInfo = (product) => {
     ? product.suppliers.map(normalizeSupplier)
     : [];
 
-  const highestSupplier =
+  const highestSupplierSource =
     product.highestSupplier ||
     suppliers.find(
       (supplier) => supplier.cost === Number(product.highestCost),
     );
+
+  // توحيد بيانات المورد الأعلى حتى لو رجع من API بشكل منفصل
+  const highestSupplier = highestSupplierSource
+    ? normalizeSupplier(highestSupplierSource)
+    : null;
 
   const exchange = product.exchange || {};
 
@@ -214,10 +230,13 @@ const normalizeCostInfo = (product) => {
     exchangePriceType: exchange.exchangeType || product.exchangeType || "-",
     highestCost: Number(product.highestCost),
     cost: Number(product.highestCost),
+
     relatedSupplierCount: suppliers.filter(
       (supplier) => !supplier.isManufacturingCost,
     ).length,
+
     supplierCosts: suppliers,
+
     supplier: {
       id: highestSupplier?.supplierId || null,
       name: highestSupplier?.supplierName || "غير محدد",
@@ -226,11 +245,11 @@ const normalizeCostInfo = (product) => {
         highestSupplier?.supplierId ||
         "-",
     },
-    factor: toNumber(
-      highestSupplier?.appliedFactor ??
-        highestSupplier?.highestFactor ??
-        highestSupplier?.baseFactor,
-    ),
+
+    factor: toNumber(highestSupplier?.factor),
+
+    // التكلفة الإضافية للمورد صاحب أعلى تكلفة
+    additionalAmount: toNumber(highestSupplier?.additionalAmount) ?? 0,
   };
 };
 
@@ -1063,8 +1082,7 @@ function SellingPrices() {
                     ? "✓"
                     : notice.type === "warning"
                       ? "⚠"
-                      : "!"
-                  }
+                      : "!"}
                 </span>
 
                 <p className="whitespace-pre-line leading-6">
@@ -1670,6 +1688,16 @@ function SellingPrices() {
                                         × {product.costInfo.factor ?? "-"}
                                       </strong>
                                     </p>
+
+                                    <p>
+                                      التكلفة الإضافية:{" "}
+                                      <strong className="text-green-700">
+                                        {money(
+                                          product.costInfo.additionalAmount,
+                                        )}{" "}
+                                        جنيه
+                                      </strong>
+                                    </p>
                                   </div>
 
                                   <div className="mt-3 rounded-md bg-blue-50 p-2 text-center">
@@ -1726,6 +1754,14 @@ function SellingPrices() {
 
                                           <p className="text-slate-500">
                                             المعامل: × {supplier.factor ?? "-"}
+                                          </p>
+
+                                          <p className="text-slate-500">
+                                            التكلفة الإضافية:{" "}
+                                            <strong className="text-green-700">
+                                              {money(supplier.additionalAmount)}{" "}
+                                              جنيه
+                                            </strong>
                                           </p>
 
                                           <p className="mt-1 font-extrabold text-slate-800">
@@ -2186,6 +2222,17 @@ function SellingPrices() {
                                                     {reviewedDetails.costInfo
                                                       .factor ?? "-"}
                                                   </p>
+
+                                                  <p className="mt-1 text-xs text-slate-600">
+                                                    التكلفة الإضافية:{" "}
+                                                    <strong className="text-green-700">
+                                                      {money(
+                                                        reviewedDetails.costInfo
+                                                          .additionalAmount,
+                                                      )}{" "}
+                                                      جنيه
+                                                    </strong>
+                                                  </p>
                                                 </div>
                                               </div>
                                             ) : (
@@ -2229,6 +2276,16 @@ function SellingPrices() {
                                                     <p className="text-slate-600">
                                                       المعامل: ×{" "}
                                                       {supplier.factor ?? "-"}
+                                                    </p>
+
+                                                    <p className="text-slate-600">
+                                                      التكلفة الإضافية:{" "}
+                                                      <strong className="text-green-700">
+                                                        {money(
+                                                          supplier.additionalAmount,
+                                                        )}{" "}
+                                                        جنيه
+                                                      </strong>
                                                     </p>
 
                                                     <p className="mt-1 font-extrabold text-slate-800">
