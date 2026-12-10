@@ -47,6 +47,17 @@ const pricingSections = [
     iconColor: "text-cyan-600",
     label: "إدارة قطاع الأسماك",
   },
+  {
+    title: "البيتزا",
+    description:
+      "إدارة تكاليف تصنيع البيتزا وتحديد هوامش الربح ومتابعة أسعار البيع للمنتجات.",
+    icon: "🍕",
+    path: "/pricing/pizza",
+    gradient: "from-red-500 to-rose-500",
+    light: "bg-red-50",
+    iconColor: "text-red-600",
+    label: "إدارة قطاع البيتزا",
+  },
 ];
 
 function PricingHome() {
@@ -81,6 +92,7 @@ function PricingHome() {
             </button>
           </div>
         </div>
+
         <div className="mx-auto max-w-7xl">
           {/* Page Header */}
           <div className="mb-10">
@@ -119,7 +131,7 @@ function PricingHome() {
           </div>
 
           {/* Sections */}
-          <div className="grid grid-cols-1 gap-6 md:grid-cols-2 xl:grid-cols-4">
+          <div className="grid grid-cols-1 gap-6 md:grid-cols-2 xl:grid-cols-3">
             {pricingSections.map((section) => (
               <button
                 key={section.path}
