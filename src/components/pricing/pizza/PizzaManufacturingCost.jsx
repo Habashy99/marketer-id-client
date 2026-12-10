@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import Header from "../../header.jsx";
+import { useNavigate } from "react-router-dom";
 import { sendHttpReq } from "../../../lib/httpHandler";
-
+import { API_BASE_URL } from "../../../lib/apiBase.js";
 const requestData = async (url, method = "GET", body) => {
   const response = await sendHttpReq(url, method, body);
   if (response && typeof response.json === "function") {
@@ -377,13 +378,30 @@ const normalizeProductBarcode = (value) => String(value ?? "").trim();
 const getMaterialUsageConfig = (material, priceType = "cost") => {
   if (!material) return null;
 
-  const salePrice = Number(material.retailprice ?? material.retailPrice ?? material.price ?? material.salePrice ?? material.sale_price ?? 0);
-  const costPrice = Number(material.costprice ?? material.costPrice ?? material.cost_price ?? material.purchasePrice ?? material.purchase_price ?? material.pricePerKg ?? 0);
+  const salePrice = Number(
+    material.retailprice ??
+      material.retailPrice ??
+      material.price ??
+      material.salePrice ??
+      material.sale_price ??
+      0,
+  );
+  const costPrice = Number(
+    material.costprice ??
+      material.costPrice ??
+      material.cost_price ??
+      material.purchasePrice ??
+      material.purchase_price ??
+      material.pricePerKg ??
+      0,
+  );
   const selectedPrice = priceType === "sale" ? salePrice : costPrice;
-  const price = Number.isFinite(selectedPrice) && selectedPrice > 0 ? selectedPrice : null;
+  const price =
+    Number.isFinite(selectedPrice) && selectedPrice > 0 ? selectedPrice : null;
   if (price === null) return null;
 
-  const priceUnit = material.priceUnit || material.baseUnit || material.unit || "عبوة";
+  const priceUnit =
+    material.priceUnit || material.baseUnit || material.unit || "عبوة";
   return {
     price,
     salePrice: Number.isFinite(salePrice) && salePrice > 0 ? salePrice : null,
@@ -504,7 +522,7 @@ const calculateIngredientQuantityKg = (draft, pricing) => {
 /* -------------------------------------------------------------------------- */
 
 function PizzaManufacturingCost() {
-
+    const navigate = useNavigate();
   /* Shared Data */
 
   const [sharedData, setSharedData] = useState({
@@ -602,8 +620,7 @@ function PizzaManufacturingCost() {
       } catch (error) {
         console.error("Manufacturing cost loading failed:", error);
         alert(
-          error.message ||
-            "تعذر تحميل بيانات تكاليف البيتزا من قاعدة البيانات",
+          error.message || "تعذر تحميل بيانات تكاليف البيتزا من قاعدة البيانات",
         );
       } finally {
         if (active) setIsHydrated(true);
@@ -677,8 +694,16 @@ function PizzaManufacturingCost() {
             // Keep it under the aliases consumed by the price selector.
             retailprice: product.retailprice ?? product.retailPrice ?? null,
             retailPrice: product.retailprice ?? product.retailPrice ?? null,
-            price: product.retailprice ?? product.retailPrice ?? product.price ?? null,
-            salePrice: product.retailprice ?? product.retailPrice ?? product.salePrice ?? null,
+            price:
+              product.retailprice ??
+              product.retailPrice ??
+              product.price ??
+              null,
+            salePrice:
+              product.retailprice ??
+              product.retailPrice ??
+              product.salePrice ??
+              null,
             costprice: product.costprice ?? product.costPrice ?? null,
             unit: String(
               product.unit_name || product.unitName || product.unit || "قطعة",
@@ -775,15 +800,19 @@ function PizzaManufacturingCost() {
     const isPoultry = isPoultryMaterial(material);
 
     if (!isPoultry) {
-      const config = getMaterialUsageConfig(material, draft.priceType || "cost");
+      const config = getMaterialUsageConfig(
+        material,
+        draft.priceType || "cost",
+      );
 
       if (!config) {
         return {
           isPoultry: false,
           price: null,
-          error: draft.priceType === "sale"
-            ? "لا يوجد سعر بيع صالح لهذه الخامة في قاعدة البيانات"
-            : "لا يوجد سعر تكلفة صالح لهذه الخامة في قاعدة البيانات",
+          error:
+            draft.priceType === "sale"
+              ? "لا يوجد سعر بيع صالح لهذه الخامة في قاعدة البيانات"
+              : "لا يوجد سعر تكلفة صالح لهذه الخامة في قاعدة البيانات",
         };
       }
 
@@ -1204,7 +1233,13 @@ function PizzaManufacturingCost() {
                   <div className="rounded-lg bg-white p-3 ring-1 ring-slate-200">
                     <p className="text-xs text-slate-500">سعر البيع</p>
                     <p className="mt-1 font-extrabold text-slate-800">
-                      {Number(material.retailprice ?? material.retailPrice ?? material.price ?? material.salePrice ?? material.sale_price) > 0
+                      {Number(
+                        material.retailprice ??
+                          material.retailPrice ??
+                          material.price ??
+                          material.salePrice ??
+                          material.sale_price,
+                      ) > 0
                         ? `${money(material.retailprice ?? material.retailPrice ?? material.price ?? material.salePrice ?? material.sale_price)} جنيه`
                         : "غير متاح"}
                     </p>
@@ -1212,7 +1247,11 @@ function PizzaManufacturingCost() {
                   <div className="rounded-lg bg-white p-3 ring-1 ring-slate-200">
                     <p className="text-xs text-slate-500">سعر التكلفة</p>
                     <p className="mt-1 font-extrabold text-slate-800">
-                      {material.costprice ?? material.costPrice ?? material.cost_price ?? material.purchasePrice ?? material.purchase_price
+                      {(material.costprice ??
+                      material.costPrice ??
+                      material.cost_price ??
+                      material.purchasePrice ??
+                      material.purchase_price)
                         ? `${money(material.costprice ?? material.costPrice ?? material.cost_price ?? material.purchasePrice ?? material.purchase_price)} جنيه`
                         : "غير متاح"}
                     </p>
@@ -1220,7 +1259,9 @@ function PizzaManufacturingCost() {
                 </div>
                 <select
                   value={draft.priceType || "cost"}
-                  onChange={(event) => updateDraft({ priceType: event.target.value })}
+                  onChange={(event) =>
+                    updateDraft({ priceType: event.target.value })
+                  }
                   className={`${inputClass} mt-3`}
                 >
                   <option value="cost">استخدم سعر التكلفة</option>
@@ -1629,9 +1670,21 @@ function PizzaManufacturingCost() {
       factorProductKey: material.factorProductKey || "",
 
       packagePrice: pricing.price,
-      priceType: pricing.isPoultry ? "cost" : (draft.priceType || "cost"),
-      salePrice: pricing.salePrice ?? material.retailprice ?? material.retailPrice ?? material.price ?? material.salePrice ?? material.sale_price ?? null,
-      costPrice: pricing.costPrice ?? material.costprice ?? material.costPrice ?? material.cost_price ?? null,
+      priceType: pricing.isPoultry ? "cost" : draft.priceType || "cost",
+      salePrice:
+        pricing.salePrice ??
+        material.retailprice ??
+        material.retailPrice ??
+        material.price ??
+        material.salePrice ??
+        material.sale_price ??
+        null,
+      costPrice:
+        pricing.costPrice ??
+        material.costprice ??
+        material.costPrice ??
+        material.cost_price ??
+        null,
 
       unitPrice: pricing.isPoultry
         ? pricing.price
@@ -2260,7 +2313,6 @@ function PizzaManufacturingCost() {
     setManufacturedItemean(String(product.itemean || ""));
     setManufacturedProductSearchError("");
 
-
     setIngredients((product.ingredients || []).map((item) => ({ ...item })));
     setPackagingCostPerKg(String(product.packagingCostPerKg ?? 0));
     setHasPackagingCost(Number(product.packagingCostPerKg ?? 0) > 0);
@@ -2508,7 +2560,7 @@ function PizzaManufacturingCost() {
     try {
       // طلب ملف Excel مباشرةً دون تغيير sendHttpReq المستخدمة في باقي الصفحات.
       const response = await fetch(
-        `http://127.0.0.1:3000/pizza-manufacturing-cost/daily-exchange-cost/export?date=${encodeURIComponent(exchangeExportDate)}`,
+        `${API_BASE_URL}/pizza-manufacturing-cost/daily-exchange-cost/export?date=${encodeURIComponent(exchangeExportDate)}`,
         {
           method: "GET",
           credentials: "include",
@@ -2595,7 +2647,9 @@ function PizzaManufacturingCost() {
                 <input
                   type="date"
                   value={exchangeExportDate}
-                  onChange={(event) => setExchangeExportDate(event.target.value)}
+                  onChange={(event) =>
+                    setExchangeExportDate(event.target.value)
+                  }
                   className="rounded-lg border border-slate-300 px-2 py-1 text-slate-800 outline-none focus:border-orange-400"
                 />
               </label>
@@ -2605,11 +2659,13 @@ function PizzaManufacturingCost() {
                 disabled={isExportingExchangeCost}
                 className="inline-flex w-fit items-center justify-center gap-2 rounded-xl bg-orange-600 px-5 py-3 text-sm font-bold text-white shadow-sm transition hover:bg-orange-700 disabled:cursor-not-allowed disabled:opacity-60"
               >
-                {isExportingExchangeCost ? "جاري تنفيذ التكلفة..." : "تنفيذ تكلفة"}
+                {isExportingExchangeCost
+                  ? "جاري تنفيذ التكلفة..."
+                  : "تنفيذ تكلفة"}
               </button>
               <button
                 type="button"
-                onClick={() => window.history.back()}
+                onClick={() => navigate("/pricing/pizza")}
                 className="inline-flex w-fit items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-5 py-3 text-sm font-bold text-slate-700 shadow-sm transition hover:border-orange-300 hover:bg-orange-50 hover:text-orange-700"
               >
                 <span aria-hidden="true">←</span>
@@ -2629,7 +2685,9 @@ function PizzaManufacturingCost() {
               </p>
 
               <p className="mt-1 text-sm text-blue-700">
-                عند إضافة كل خامة، ستظهر لك أسعار البيع والتكلفة المسجلة في قاعدة البيانات، ويمكنك تحديد السعر الذي تريد استخدامه في حساب تكلفة البيتزا.
+                عند إضافة كل خامة، ستظهر لك أسعار البيع والتكلفة المسجلة في
+                قاعدة البيانات، ويمكنك تحديد السعر الذي تريد استخدامه في حساب
+                تكلفة البيتزا.
               </p>
             </div>
           </div>

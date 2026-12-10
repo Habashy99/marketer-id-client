@@ -1,9 +1,8 @@
-
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import Header from "../../header.jsx";
 import { sendHttpReq } from "../../../lib/httpHandler";
-
+import { API_BASE_URL } from "../../../lib/apiBase.js";
 const TODAY = new Date().toISOString().slice(0, 10);
 
 const CATEGORIES = [
@@ -609,7 +608,10 @@ function PizzaSellingPrices() {
         setReviewCostProducts(eligibleProducts);
       })
       .catch((requestError) => {
-        console.error("[PizzaPizzaSellingPrices] Review costs error:", requestError);
+        console.error(
+          "[PizzaPizzaSellingPrices] Review costs error:",
+          requestError,
+        );
 
         if (!cancelled) {
           setReviewCostProducts([]);
@@ -847,11 +849,12 @@ function PizzaSellingPrices() {
         "success",
       );
     } catch (requestError) {
-      console.error("[PizzaPizzaSellingPrices] Saving margins error:", requestError);
-
-      showNotice(
-        requestError.message || "حدث خطأ أثناء حفظ هوامش الربح.",
+      console.error(
+        "[PizzaPizzaSellingPrices] Saving margins error:",
+        requestError,
       );
+
+      showNotice(requestError.message || "حدث خطأ أثناء حفظ هوامش الربح.");
     } finally {
       setSaving(false);
     }
@@ -875,7 +878,7 @@ function PizzaSellingPrices() {
     try {
       // استخدم fetch مباشرةً حتى نستلم الاستجابة الثنائية كـ Blob دون تحويلها إلى نص.
       const response = await fetch(
-        `http://127.0.0.1:3000${API_BASE}/execute-sale/export?date=${encodeURIComponent(selectedDate)}`,
+        `${API_BASE_URL}/pizza-selling-prices/execute-sale/export?date=${encodeURIComponent(selectedDate)}`,
         {
           method: "GET",
           credentials: "include",
@@ -908,7 +911,9 @@ function PizzaSellingPrices() {
       }
 
       // ملفات XLSX هي حاويات ZIP وتبدأ عادةً بالتوقيع PK.
-      const signature = new Uint8Array(await fileBlob.slice(0, 4).arrayBuffer());
+      const signature = new Uint8Array(
+        await fileBlob.slice(0, 4).arrayBuffer(),
+      );
       const isZipFile =
         signature.length >= 4 &&
         signature[0] === 0x50 &&
@@ -918,7 +923,8 @@ function PizzaSellingPrices() {
           (signature[2] === 0x07 && signature[3] === 0x08));
 
       if (!isZipFile) {
-        const contentType = response.headers.get("content-type") || fileBlob.type;
+        const contentType =
+          response.headers.get("content-type") || fileBlob.type;
         let responseText = "";
 
         if (
@@ -952,9 +958,7 @@ function PizzaSellingPrices() {
       );
     } catch (requestError) {
       console.error("[PizzaSellingPrices] Execute sale error:", requestError);
-      showNotice(
-        requestError.message || "تعذر تجهيز ملف تنفيذ بيع البيتزا.",
-      );
+      showNotice(requestError.message || "تعذر تجهيز ملف تنفيذ بيع البيتزا.");
     } finally {
       setExecutingSale(false);
     }
@@ -991,11 +995,12 @@ function PizzaSellingPrices() {
 
       showNotice("تم حذف فترة هامش الربح بنجاح.", "success");
     } catch (requestError) {
-      console.error("[PizzaPizzaSellingPrices] Deleting margin error:", requestError);
-
-      showNotice(
-        requestError.message || "تعذر حذف فترة هامش الربح.",
+      console.error(
+        "[PizzaPizzaSellingPrices] Deleting margin error:",
+        requestError,
       );
+
+      showNotice(requestError.message || "تعذر حذف فترة هامش الربح.");
     }
   };
 
@@ -1100,10 +1105,10 @@ function PizzaSellingPrices() {
 
               <button
                 type="button"
-                onClick={() => navigate("/pricing/poultry")}
+                onClick={() => navigate("/pricing/pizza")}
                 className={`${buttonClass} border border-slate-200 bg-white text-slate-700 shadow-sm hover:bg-slate-50`}
               >
-                ← إدارة قطاع الدواجن
+                ← إدارة قطاع البيتزا
               </button>
             </div>
           </div>
@@ -1676,7 +1681,6 @@ function PizzaSellingPrices() {
                             <div className="font-bold text-slate-800">
                               {product.name}
                             </div>
-
                           </td>
 
                           {/* Cost Details */}
@@ -1688,12 +1692,14 @@ function PizzaSellingPrices() {
                                   تكلفة تصنيع البيتزا
                                 </p>
                                 <p className="mt-2 text-2xl font-extrabold text-blue-700">
-                                  {formatPrice(product.costInfo.highestCost)} جنيه
+                                  {formatPrice(product.costInfo.highestCost)}{" "}
+                                  جنيه
                                 </p>
                               </div>
                             ) : (
                               <span className="text-xs text-slate-400">
-                                لا توجد تكلفة تصنيع متاحة لهذا المنتج في التاريخ المحدد
+                                لا توجد تكلفة تصنيع متاحة لهذا المنتج في التاريخ
+                                المحدد
                               </span>
                             )}
                           </td>
@@ -2088,12 +2094,17 @@ function PizzaSellingPrices() {
                                                   تكلفة تصنيع البيتزا
                                                 </p>
                                                 <p className="mt-2 text-2xl font-extrabold text-blue-700">
-                                                  {formatPrice(reviewedDetails.costInfo.highestCost)} جنيه
+                                                  {formatPrice(
+                                                    reviewedDetails.costInfo
+                                                      .highestCost,
+                                                  )}{" "}
+                                                  جنيه
                                                 </p>
                                               </div>
                                             ) : (
                                               <p className="text-sm text-slate-400">
-                                                لا توجد تكلفة تصنيع متاحة لهذا المنتج في تاريخ هذه الفترة.
+                                                لا توجد تكلفة تصنيع متاحة لهذا
+                                                المنتج في تاريخ هذه الفترة.
                                               </p>
                                             )}
                                           </div>
