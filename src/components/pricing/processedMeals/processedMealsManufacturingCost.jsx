@@ -620,7 +620,7 @@ function processedMealsManufacturingCost() {
       } catch (error) {
         console.error("Manufacturing cost loading failed:", error);
         alert(
-          error.message || "تعذر تحميل بيانات تكاليف البيتزا من قاعدة البيانات",
+          error.message || "تعذر تحميل بيانات تكاليف الالمنتجات المصنعه من قاعدة البيانات",
         );
       } finally {
         if (active) setIsHydrated(true);
@@ -2569,7 +2569,7 @@ function processedMealsManufacturingCost() {
 
       if (!response.ok) {
         const contentType = response.headers.get("content-type") || "";
-        let message = "حدث خطأ أثناء تنفيذ تكلفة البيتزا";
+        let message = "حدث خطأ أثناء تنفيذ تكلفة الالمنتجات المصنعه";
         try {
           if (contentType.includes("application/json")) {
             const errorData = await response.json();
@@ -2595,7 +2595,7 @@ function processedMealsManufacturingCost() {
       window.URL.revokeObjectURL(url);
     } catch (error) {
       console.error("processedMeals exchange cost export failed:", error);
-      alert(error.message || "تعذر تنفيذ تكلفة البيتزا");
+      alert(error.message || "تعذر تنفيذ تكلفة الالمنتجات المصنعه");
     } finally {
       setIsExportingExchangeCost(false);
     }
@@ -2632,11 +2632,11 @@ function processedMealsManufacturingCost() {
 
               <div>
                 <h1 className="text-2xl font-extrabold text-slate-800 md:text-3xl">
-                  تكاليف البيتزا
+                  تكاليف الالمنتجات المصنعه
                 </h1>
 
                 <p className="mt-2 text-sm text-slate-500">
-                  حساب تكلفة البيتزا بناءً على أسعار الخامات والكميات المستخدمة
+                  حساب تكلفة الالمنتجات المصنعه بناءً على أسعار الخامات والكميات المستخدمة
                 </p>
               </div>
             </div>
@@ -2687,7 +2687,7 @@ function processedMealsManufacturingCost() {
               <p className="mt-1 text-sm text-blue-700">
                 عند إضافة كل خامة، ستظهر لك أسعار البيع والتكلفة المسجلة في
                 قاعدة البيانات، ويمكنك تحديد السعر الذي تريد استخدامه في حساب
-                تكلفة البيتزا.
+                تكلفة الالمنتجات المصنعه.
               </p>
             </div>
           </div>
@@ -2734,12 +2734,12 @@ function processedMealsManufacturingCost() {
               <div>
                 <h2 className="text-lg font-extrabold text-slate-800">
                   {editingId !== null
-                    ? "تعديل تكلفة البيتزا"
-                    : "إنشاء تكلفة البيتزا"}
+                    ? "تعديل تكلفة الالمنتجات المصنعه"
+                    : "إنشاء تكلفة الالمنتجات المصنعه"}
                 </h2>
 
                 <p className="mt-1 text-sm text-slate-500">
-                  حدد تاريخ التكلفة، ثم أضف خامات البيتزا والكميات المستخدمة
+                  حدد تاريخ التكلفة، ثم أضف خامات الالمنتجات المصنعه والكميات المستخدمة
                 </p>
               </div>
 
@@ -2801,12 +2801,12 @@ function processedMealsManufacturingCost() {
                     </p>
                   )}
                   <label className="mb-2 mt-3 block text-sm font-bold text-slate-700">
-                    اسم البيتزا (من قاعدة بيانات Retail)
+                    اسم الالمنتجات المصنعه (من قاعدة بيانات Retail)
                   </label>
                   <input
                     value={productName}
                     readOnly
-                    placeholder="سيظهر اسم البيتزا تلقائيًا بعد البحث بكود الميزان"
+                    placeholder="سيظهر اسم الالمنتجات المصنعه تلقائيًا بعد البحث بكود الميزان"
                     className={`${inputClass} bg-slate-50`}
                     required
                   />
@@ -3387,7 +3387,7 @@ function processedMealsManufacturingCost() {
                         <p className="mt-2 text-sm text-slate-400">
                           {search
                             ? "جرّب البحث باسم المنتج أو كود الميزان أو الباركود"
-                            : "ابدأ بإنشاء صنف بيتزا وإضافة مكوناته"}
+                            : "ابدأ بإنشاء صنف المنتجات المصنعه وإضافة مكوناته"}
                         </p>
                       </td>
                     </tr>

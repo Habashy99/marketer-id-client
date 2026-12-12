@@ -1,5 +1,8 @@
+
 import { useNavigate } from "react-router-dom";
 import Header from "../../components/header";
+import { useAuth } from "../../context/authContext";
+import { hasPermission } from "../../helpers/permissions";
 
 const pricingSections = [
   {
@@ -48,20 +51,40 @@ const pricingSections = [
     label: "إدارة قطاع الأسماك",
   },
   {
-    title: "البيتزا",
+    title: "المنتجات المصنعة",
     description:
-      "إدارة تكاليف تصنيع البيتزا وتحديد هوامش الربح ومتابعة أسعار البيع للمنتجات.",
+      "إدارة تكاليف تصنيع المنتجات المصنعة وتحديد هوامش الربح ومتابعة أسعار البيع والتقارير.",
     icon: "🍕",
     path: "/pricing/processedMeals",
     gradient: "from-red-500 to-rose-500",
     light: "bg-red-50",
     iconColor: "text-red-600",
-    label: "إدارة قطاع البيتزا",
+    label: "إدارة قطاع المنتجات المصنعة",
+    permission: 56,
   },
 ];
 
 function PricingHome() {
   const navigate = useNavigate();
+  const { user, isAuthLoading } = useAuth();
+
+  const visibleSections = pricingSections.filter((section) => {
+    if (!section.permission) return true;
+    return hasPermission(user, section.permission);
+  });
+
+  if (isAuthLoading) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-slate-100">
+        <div className="text-center">
+          <div className="mx-auto mb-3 h-10 w-10 animate-spin rounded-full border-4 border-orange-200 border-t-orange-600" />
+          <p className="text-sm font-semibold text-slate-600">
+            جاري تحميل الصلاحيات...
+          </p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <>
@@ -94,7 +117,6 @@ function PricingHome() {
         </div>
 
         <div className="mx-auto max-w-7xl">
-          {/* Page Header */}
           <div className="mb-10">
             <div className="mb-3 flex items-center gap-2 text-sm font-semibold text-slate-400">
               <span>الرئيسية</span>
@@ -124,15 +146,14 @@ function PricingHome() {
               <div className="flex items-center gap-2 rounded-xl border border-green-100 bg-green-50 px-4 py-3">
                 <span className="h-2.5 w-2.5 rounded-full bg-green-500" />
                 <span className="text-sm font-bold text-green-700">
-                  جميع قطاعات التسعير
+                  القطاعات المتاحة لحسابك
                 </span>
               </div>
             </div>
           </div>
 
-          {/* Sections */}
           <div className="grid grid-cols-1 gap-6 md:grid-cols-2 xl:grid-cols-3">
-            {pricingSections.map((section) => (
+            {visibleSections.map((section) => (
               <button
                 key={section.path}
                 type="button"
@@ -143,7 +164,6 @@ function PricingHome() {
                     : "border-slate-200 hover:border-transparent"
                 }`}
               >
-                {/* Decorative Background */}
                 <div
                   className={`absolute -left-12 -top-12 h-40 w-40 rounded-full ${section.light} opacity-70 transition duration-500 group-hover:scale-150`}
                 />

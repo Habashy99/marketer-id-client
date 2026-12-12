@@ -1,3 +1,4 @@
+
 import { useNavigate } from "react-router-dom";
 import Header from "../../../components/header";
 
@@ -5,7 +6,7 @@ const pricingScreens = [
   {
     title: "تكلفة التصنيع",
     description:
-      "إدارة منتجات البيتزا والخامات والمكونات المستخدمة، ومتابعة تكاليف التصنيع وحساب تكلفة إنتاج كل منتج.",
+      "إدارة منتجات الوجبات المصنعه والخامات والمكونات المستخدمة، ومتابعة تكاليف التصنيع وحساب تكلفة إنتاج كل منتج.",
     icon: "🍕",
     path: "/pricing/processedMeals/manufacturing",
     number: "01",
@@ -13,7 +14,7 @@ const pricingScreens = [
   {
     title: "هوامش الربح",
     description:
-      "إدارة وتحديد هوامش الربح لمنتجات البيتزا، ومراجعة تكاليف التصنيع وتحديد أسعار البيع المناسبة.",
+      "إدارة وتحديد هوامش الربح لمنتجات الوجبات المصنعه ومراجعة تكاليف التصنيع وتحديد أسعار البيع المناسبة.",
     icon: "💰",
     path: "/pricing/processedMeals/margins",
     number: "02",
@@ -21,14 +22,14 @@ const pricingScreens = [
   {
     title: "تقارير",
     description:
-      "مراجعة تكاليف منتجات البيتزا ومقارنتها بالتكاليف السابقة وأسعار البيع الحالية، ومتابعة نسب الزيادة واقتراح أسعار بيع جديدة.",
+      "مراجعة تكاليف منتجات الوجبات المصنعه ومقارنتها بالتكاليف السابقة وأسعار البيع الحالية، ومتابعة نسب الزيادة واقتراح أسعار بيع جديدة.",
     icon: "📊",
     path: "/pricing/processedMeals/reports",
     number: "03",
   },
 ];
 
-function ProcessedMealsManagement() {
+function processedMealsManagement() {
   const navigate = useNavigate();
 
   return (
@@ -41,11 +42,11 @@ function ProcessedMealsManagement() {
         <div className="mb-10 flex flex-col justify-between gap-4 rounded-2xl border border-slate-200 bg-white p-5 sm:flex-row sm:items-center sm:px-7">
           <div>
             <h3 className="font-extrabold text-slate-800">
-              منظومة تسعير البيتزا
+              منظومة تسعير المنتجات المصنعة
             </h3>
 
             <p className="mt-2 text-sm leading-7 text-slate-500">
-              إدارة تكاليف تصنيع البيتزا وتحديد هوامش الربح وأسعار البيع.
+              إدارة تكاليف تصنيع المنتجات المصنعة وتحديد هوامش الربح وأسعار البيع.
             </p>
           </div>
 
@@ -72,7 +73,7 @@ function ProcessedMealsManagement() {
 
             <span>/</span>
 
-            <span className="text-red-600">إدارة قطاع البيتزا</span>
+            <span className="text-red-600">إدارة قطاع المنتجات المصنعة</span>
           </div>
 
           {/* Header */}
@@ -89,11 +90,11 @@ function ProcessedMealsManagement() {
                   </div>
 
                   <h1 className="text-3xl font-extrabold text-white sm:text-4xl">
-                    إدارة قطاع البيتزا
+                    إدارة قطاع المنتجات المصنعة
                   </h1>
 
                   <p className="mt-4 max-w-2xl text-sm leading-8 text-red-50 sm:text-base">
-                    منظومة إدارة تكاليف تصنيع البيتزا ومكوناتها، وتحديد هوامش
+                    منظومة إدارة تكاليف تصنيع المنتجات المصنعة ومكوناتها، وتحديد هوامش
                     الربح ومتابعة أسعار البيع والتقارير الخاصة بالمنتجات.
                   </p>
                 </div>
@@ -123,7 +124,7 @@ function ProcessedMealsManagement() {
           <div className="mb-6 flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
             <div>
               <h2 className="text-2xl font-extrabold text-slate-800">
-                شاشات إدارة البيتزا
+                شاشات إدارة المنتجات المصنعة
               </h2>
 
               <p className="mt-2 text-sm text-slate-500">
@@ -132,7 +133,7 @@ function ProcessedMealsManagement() {
             </div>
 
             <span className="w-fit rounded-xl border border-red-100 bg-red-50 px-4 py-2 text-sm font-bold text-red-700">
-              قطاع البيتزا
+              قطاع المنتجات المصنعة
             </span>
           </div>
 
@@ -186,4 +187,4 @@ function ProcessedMealsManagement() {
   );
 }
 
-export default ProcessedMealsManagement;
+export default processedMealsManagement;

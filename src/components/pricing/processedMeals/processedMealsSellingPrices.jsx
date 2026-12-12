@@ -953,12 +953,12 @@ function processedMealsSellingPrices() {
       window.setTimeout(() => window.URL.revokeObjectURL(url), 1000);
 
       showNotice(
-        `تم تجهيز ملف تنفيذ بيع مصنعات البيتزا بتاريخ ${formatDate(selectedDate)} بنجاح.`,
+        `تم تجهيز ملف تنفيذ بيع مصنعات الالمنتجات المصنعه بتاريخ ${formatDate(selectedDate)} بنجاح.`,
         "success",
       );
     } catch (requestError) {
       console.error("[ProcessedMealsSellingPrices] Execute sale error:", requestError);
-      showNotice(requestError.message || "تعذر تجهيز ملف تنفيذ بيع البيتزا.");
+      showNotice(requestError.message || "تعذر تجهيز ملف تنفيذ بيع الالمنتجات المصنعه.");
     } finally {
       setExecutingSale(false);
     }
@@ -1087,7 +1087,7 @@ function processedMealsSellingPrices() {
                   </h1>
 
                   <p className="mt-2 text-sm text-slate-500">
-                    إدارة هوامش الربح وأسعار بيع منتجات البيتزا حسب فئات البيع.
+                    إدارة هوامش الربح وأسعار بيع منتجات الالمنتجات المصنعه حسب فئات البيع.
                   </p>
                 </div>
               </div>
@@ -1108,7 +1108,7 @@ function processedMealsSellingPrices() {
                 onClick={() => navigate("/pricing/processedMeals")}
                 className={`${buttonClass} border border-slate-200 bg-white text-slate-700 shadow-sm hover:bg-slate-50`}
               >
-                ← إدارة قطاع البيتزا
+                ← إدارة قطاع الالمنتجات المصنعه
               </button>
             </div>
           </div>
@@ -1551,7 +1551,7 @@ function processedMealsSellingPrices() {
             <div className="flex flex-col justify-between gap-4 border-b border-slate-100 p-5 lg:flex-row lg:items-center md:px-6">
               <div>
                 <h2 className="text-lg font-extrabold text-slate-800">
-                  أسعار بيع البيتزا حسب الفئة
+                  أسعار بيع الالمنتجات المصنعه حسب الفئة
                 </h2>
 
                 <p className="mt-1 text-sm text-slate-500">
@@ -1689,7 +1689,7 @@ function processedMealsSellingPrices() {
                             {product.costInfo ? (
                               <div className="min-w-55 rounded-xl border border-blue-200 bg-white p-4 text-right">
                                 <p className="text-xs font-bold text-slate-500">
-                                  تكلفة تصنيع البيتزا
+                                  تكلفة تصنيع الالمنتجات المصنعه
                                 </p>
                                 <p className="mt-2 text-2xl font-extrabold text-blue-700">
                                   {formatPrice(product.costInfo.highestCost)}{" "}
@@ -2091,7 +2091,7 @@ function processedMealsSellingPrices() {
                                             {reviewedDetails.costInfo ? (
                                               <div className="rounded-lg bg-white p-4">
                                                 <p className="text-xs text-slate-500">
-                                                  تكلفة تصنيع البيتزا
+                                                  تكلفة تصنيع الالمنتجات المصنعه
                                                 </p>
                                                 <p className="mt-2 text-2xl font-extrabold text-blue-700">
                                                   {formatPrice(
