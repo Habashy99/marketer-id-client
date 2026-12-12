@@ -19,6 +19,14 @@ const pricingScreens = [
     path: "/pricing/pizza/margins",
     number: "02",
   },
+  {
+    title: "تقارير",
+    description:
+      "مراجعة تكاليف منتجات البيتزا ومقارنتها بالتكاليف السابقة وأسعار البيع الحالية، ومتابعة نسب الزيادة واقتراح أسعار بيع جديدة.",
+    icon: "📊",
+    path: "/pricing/pizza/reports",
+    number: "03",
+  },
 ];
 
 function PizzaManagement() {
@@ -87,7 +95,7 @@ function PizzaManagement() {
 
                   <p className="mt-4 max-w-2xl text-sm leading-8 text-red-50 sm:text-base">
                     منظومة إدارة تكاليف تصنيع البيتزا ومكوناتها، وتحديد هوامش
-                    الربح ومتابعة أسعار البيع للمنتجات.
+                    الربح ومتابعة أسعار البيع والتقارير الخاصة بالمنتجات.
                   </p>
                 </div>
 
@@ -104,7 +112,7 @@ function PizzaManagement() {
                   <div className="rounded-2xl border border-white/20 bg-white/15 px-5 py-4 backdrop-blur-sm">
                     <p className="text-xs text-red-100">الشاشات المتاحة</p>
                     <p className="mt-1 text-2xl font-extrabold text-white">
-                      02
+                      03
                     </p>
                   </div>
                 </div>
@@ -130,7 +138,7 @@ function PizzaManagement() {
           </div>
 
           {/* Pricing Screens */}
-          <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
+          <div className="grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3">
             {pricingScreens.map((screen) => (
               <button
                 key={screen.path}
