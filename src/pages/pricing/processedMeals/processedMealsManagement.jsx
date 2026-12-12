@@ -1,36 +1,62 @@
 
 import { useNavigate } from "react-router-dom";
 import Header from "../../../components/header";
+import { useAuth } from "../../../context/authContext";
+import { hasPermission } from "../../../helpers/permissions";
 
 const pricingScreens = [
   {
     title: "تكلفة التصنيع",
     description:
-      "إدارة منتجات الوجبات المصنعه والخامات والمكونات المستخدمة، ومتابعة تكاليف التصنيع وحساب تكلفة إنتاج كل منتج.",
+      "إدارة منتجات الوجبات المصنعة والخامات والمكونات المستخدمة، ومتابعة تكاليف التصنيع وحساب تكلفة إنتاج كل منتج.",
     icon: "🍕",
     path: "/pricing/processedMeals/manufacturing",
     number: "01",
+    permission: 61,
   },
   {
     title: "هوامش الربح",
     description:
-      "إدارة وتحديد هوامش الربح لمنتجات الوجبات المصنعه ومراجعة تكاليف التصنيع وتحديد أسعار البيع المناسبة.",
+      "إدارة وتحديد هوامش الربح لمنتجات الوجبات المصنعة ومراجعة تكاليف التصنيع وتحديد أسعار البيع المناسبة.",
     icon: "💰",
     path: "/pricing/processedMeals/margins",
     number: "02",
+    permission: 62,
   },
   {
     title: "تقارير",
     description:
-      "مراجعة تكاليف منتجات الوجبات المصنعه ومقارنتها بالتكاليف السابقة وأسعار البيع الحالية، ومتابعة نسب الزيادة واقتراح أسعار بيع جديدة.",
+      "مراجعة تكاليف منتجات الوجبات المصنعة ومقارنتها بالتكاليف السابقة وأسعار البيع الحالية، ومتابعة نسب الزيادة واقتراح أسعار بيع جديدة.",
     icon: "📊",
     path: "/pricing/processedMeals/reports",
     number: "03",
+    permission: 63,
   },
 ];
 
-function processedMealsManagement() {
+function ProcessedMealsManagement() {
   const navigate = useNavigate();
+  const { user, isAuthLoading } = useAuth();
+
+  // عرض الشاشات التي يمتلك المستخدم صلاحيتها فقط
+  const visibleScreens = pricingScreens.filter((screen) =>
+    hasPermission(user, screen.permission)
+  );
+
+  // انتظار تحميل بيانات المستخدم والصلاحيات
+  if (isAuthLoading) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-slate-100">
+        <div className="text-center">
+          <div className="mx-auto mb-3 h-10 w-10 animate-spin rounded-full border-4 border-red-200 border-t-red-600" />
+
+          <p className="text-sm font-semibold text-slate-600">
+            جاري تحميل الصلاحيات...
+          </p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <>
@@ -38,7 +64,10 @@ function processedMealsManagement() {
         <Header user={true} />
       </div>
 
-      <main dir="rtl" className="min-h-screen bg-slate-100 px-4 py-8 sm:px-8">
+      <main
+        dir="rtl"
+        className="min-h-screen bg-slate-100 px-4 py-8 sm:px-8"
+      >
         <div className="mb-10 flex flex-col justify-between gap-4 rounded-2xl border border-slate-200 bg-white p-5 sm:flex-row sm:items-center sm:px-7">
           <div>
             <h3 className="font-extrabold text-slate-800">
@@ -73,7 +102,9 @@ function processedMealsManagement() {
 
             <span>/</span>
 
-            <span className="text-red-600">إدارة قطاع المنتجات المصنعة</span>
+            <span className="text-red-600">
+              إدارة قطاع المنتجات المصنعة
+            </span>
           </div>
 
           {/* Header */}
@@ -81,6 +112,7 @@ function processedMealsManagement() {
             <div className="relative overflow-hidden px-6 py-10 sm:px-10">
               {/* Decorative circles */}
               <div className="absolute -left-16 -top-20 h-64 w-64 rounded-full bg-white/10" />
+
               <div className="absolute -bottom-28 right-1/3 h-72 w-72 rounded-full bg-white/10" />
 
               <div className="relative flex flex-col justify-between gap-7 md:flex-row md:items-center">
@@ -94,8 +126,8 @@ function processedMealsManagement() {
                   </h1>
 
                   <p className="mt-4 max-w-2xl text-sm leading-8 text-red-50 sm:text-base">
-                    منظومة إدارة تكاليف تصنيع المنتجات المصنعة ومكوناتها، وتحديد هوامش
-                    الربح ومتابعة أسعار البيع والتقارير الخاصة بالمنتجات.
+                    منظومة إدارة تكاليف تصنيع المنتجات المصنعة ومكوناتها،
+                    وتحديد هوامش الربح ومتابعة أسعار البيع والتقارير الخاصة بالمنتجات.
                   </p>
                 </div>
 
@@ -104,15 +136,23 @@ function processedMealsManagement() {
                     <span className="flex h-3 w-3 rounded-full bg-green-300 shadow-[0_0_10px_rgba(134,239,172,0.8)]" />
 
                     <div>
-                      <p className="text-xs text-red-100">حالة القطاع</p>
-                      <p className="mt-1 font-bold text-white">متاح للعمل</p>
+                      <p className="text-xs text-red-100">
+                        حالة القطاع
+                      </p>
+
+                      <p className="mt-1 font-bold text-white">
+                        متاح للعمل
+                      </p>
                     </div>
                   </div>
 
                   <div className="rounded-2xl border border-white/20 bg-white/15 px-5 py-4 backdrop-blur-sm">
-                    <p className="text-xs text-red-100">الشاشات المتاحة</p>
+                    <p className="text-xs text-red-100">
+                      الشاشات المتاحة
+                    </p>
+
                     <p className="mt-1 text-2xl font-extrabold text-white">
-                      03
+                      {String(visibleScreens.length).padStart(2, "0")}
                     </p>
                   </div>
                 </div>
@@ -128,7 +168,7 @@ function processedMealsManagement() {
               </h2>
 
               <p className="mt-2 text-sm text-slate-500">
-                اختر إحدى الخدمات للبدء في إدارة بيانات القطاع.
+                اختر إحدى الخدمات المتاحة لحسابك للبدء في إدارة بيانات القطاع.
               </p>
             </div>
 
@@ -138,53 +178,68 @@ function processedMealsManagement() {
           </div>
 
           {/* Pricing Screens */}
-          <div className="grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3">
-            {pricingScreens.map((screen) => (
-              <button
-                key={screen.path}
-                type="button"
-                onClick={() => navigate(screen.path)}
-                className="group relative overflow-hidden rounded-3xl border border-slate-200 bg-white p-6 text-right shadow-sm transition duration-300 hover:-translate-y-2 hover:border-red-300 hover:shadow-xl sm:p-8"
-              >
-                {/* Decorative Background */}
-                <div className="absolute -left-12 -top-12 h-40 w-40 rounded-full bg-red-50 opacity-70 transition duration-500 group-hover:scale-150" />
+          {visibleScreens.length > 0 ? (
+            <div className="grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3">
+              {visibleScreens.map((screen) => (
+                <button
+                  key={screen.path}
+                  type="button"
+                  onClick={() => navigate(screen.path)}
+                  className="group relative overflow-hidden rounded-3xl border border-slate-200 bg-white p-6 text-right shadow-sm transition duration-300 hover:-translate-y-2 hover:border-red-300 hover:shadow-xl sm:p-8"
+                >
+                  {/* Decorative Background */}
+                  <div className="absolute -left-12 -top-12 h-40 w-40 rounded-full bg-red-50 opacity-70 transition duration-500 group-hover:scale-150" />
 
-                <div className="relative">
-                  <div className="mb-7 flex items-center justify-between">
-                    <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-red-50 text-4xl transition duration-300 group-hover:scale-110 group-hover:bg-red-100">
-                      {screen.icon}
+                  <div className="relative">
+                    <div className="mb-7 flex items-center justify-between">
+                      <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-red-50 text-4xl transition duration-300 group-hover:scale-110 group-hover:bg-red-100">
+                        {screen.icon}
+                      </div>
+
+                      <span className="rounded-xl bg-slate-100 px-4 py-2 text-sm font-extrabold text-slate-400 transition group-hover:bg-red-50 group-hover:text-red-600">
+                        {screen.number}
+                      </span>
                     </div>
 
-                    <span className="rounded-xl bg-slate-100 px-4 py-2 text-sm font-extrabold text-slate-400 transition group-hover:bg-red-50 group-hover:text-red-600">
-                      {screen.number}
-                    </span>
+                    <h3 className="text-xl font-extrabold text-slate-800 transition group-hover:text-red-600 sm:text-2xl">
+                      {screen.title}
+                    </h3>
+
+                    <p className="mt-4 min-h-16 text-sm leading-8 text-slate-500">
+                      {screen.description}
+                    </p>
+
+                    <div className="mt-7 flex items-center justify-between border-t border-slate-100 pt-5">
+                      <span className="text-sm font-extrabold text-slate-700 transition group-hover:text-red-600">
+                        الدخول إلى الشاشة
+                      </span>
+
+                      <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-linear-to-l from-red-700 to-orange-500 text-xl text-white shadow-md transition duration-300 group-hover:-translate-x-1">
+                        ←
+                      </span>
+                    </div>
                   </div>
+                </button>
+              ))}
+            </div>
+          ) : (
+            <div className="rounded-3xl border border-slate-200 bg-white px-6 py-16 text-center shadow-sm">
+              <div className="mb-4 text-5xl">🔒</div>
 
-                  <h3 className="text-xl font-extrabold text-slate-800 transition group-hover:text-red-600 sm:text-2xl">
-                    {screen.title}
-                  </h3>
+              <h3 className="text-xl font-extrabold text-slate-800">
+                لا توجد شاشات متاحة
+              </h3>
 
-                  <p className="mt-4 min-h-16 text-sm leading-8 text-slate-500">
-                    {screen.description}
-                  </p>
-
-                  <div className="mt-7 flex items-center justify-between border-t border-slate-100 pt-5">
-                    <span className="text-sm font-extrabold text-slate-700 transition group-hover:text-red-600">
-                      الدخول إلى الشاشة
-                    </span>
-
-                    <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-linear-to-l from-red-700 to-orange-500 text-xl text-white shadow-md transition duration-300 group-hover:-translate-x-1">
-                      ←
-                    </span>
-                  </div>
-                </div>
-              </button>
-            ))}
-          </div>
+              <p className="mt-3 text-sm leading-7 text-slate-500">
+                لا يمتلك حسابك صلاحية الوصول إلى أي شاشة داخل قطاع المنتجات
+                المصنعة. يرجى التواصل مع مسؤول النظام لمنحك الصلاحيات المطلوبة.
+              </p>
+            </div>
+          )}
         </div>
       </main>
     </>
   );
 }
 
-export default processedMealsManagement;
+export default ProcessedMealsManagement;

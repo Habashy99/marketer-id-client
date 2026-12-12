@@ -16,6 +16,7 @@ const pricingSections = [
     iconColor: "text-violet-600",
     label: "نظرة عامة على التسعير",
     featured: true,
+    permission: 52,
   },
   {
     title: "الدواجن",
@@ -27,6 +28,7 @@ const pricingSections = [
     light: "bg-orange-50",
     iconColor: "text-orange-600",
     label: "إدارة قطاع الدواجن",
+    permission: 53,
   },
   {
     title: "البيض",
@@ -38,6 +40,7 @@ const pricingSections = [
     light: "bg-yellow-50",
     iconColor: "text-yellow-600",
     label: "إدارة قطاع البيض",
+    permission: 54,
   },
   {
     title: "السمك",
@@ -49,6 +52,7 @@ const pricingSections = [
     light: "bg-cyan-50",
     iconColor: "text-cyan-600",
     label: "إدارة قطاع الأسماك",
+    permission: 55,
   },
   {
     title: "المنتجات المصنعة",

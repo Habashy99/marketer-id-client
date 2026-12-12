@@ -1784,24 +1784,20 @@ function processedMealsManufacturingCost() {
       Number.isFinite(parsedPackagingCost) && parsedPackagingCost >= 0
         ? parsedPackagingCost
         : 0;
-    // تكلفة كيلو الخامات فقط قبل التعبئة.
-    const rawCostPerKg =
-      totalQuantityKg > 0 ? rawTotalCost / totalQuantityKg : 0;
+    // تكلفة التعبئة المدخلة لكل كيلو تُحوّل إلى إجمالي تكلفة التعبئة.
+    const packagingTotalCost = packagingCostPerKg * totalQuantityKg;
 
-    // التعبئة تضاف إلى تكلفة الكيلو النهائي فقط.
-    const costPerKg = rawCostPerKg + packagingCostPerKg;
-
-    // إجمالي التكلفة يظل مجموع تكاليف الخامات ولا يتأثر بالتعبئة.
-    const totalCost = rawTotalCost;
+    // إجمالي تكلفة المنتج = إجمالي تكلفة الخامات + إجمالي تكلفة التعبئة.
+    const totalCost = rawTotalCost + packagingTotalCost;
 
     return {
       ...product,
       ingredients: productIngredients,
       rawTotalCost,
       packagingCostPerKg,
+      packagingTotalCost,
       totalCost,
       totalQuantityKg,
-      costPerKg,
     };
   };
 
@@ -1883,8 +1879,12 @@ function processedMealsManufacturingCost() {
           : [],
       };
 
-      setSelectedProductDetails(normalizedDetails);
-      setDetailPackagingCostPerKg(String(normalizedDetails.packagingCostPerKg));
+      const recalculatedDetails = calculateProduct(
+        normalizedDetails,
+        normalizedDetails.ingredients,
+      );
+      setSelectedProductDetails(recalculatedDetails);
+      setDetailPackagingCostPerKg(String(recalculatedDetails.packagingCostPerKg));
 
       setProducts((previous) =>
         previous.map((item) =>
@@ -1980,10 +1980,11 @@ function processedMealsManufacturingCost() {
   const activePackagingCostPerKg = hasPackagingCost
     ? normalizedPackagingCostPerKg
     : 0;
-  const rawCostPerKg = totalQuantityKg > 0 ? rawTotalCost / totalQuantityKg : 0;
-  const costPerKg = rawCostPerKg + activePackagingCostPerKg;
-  // إجمالي التكلفة يعرض تكلفة الخامات فقط؛ التعبئة تؤثر على تكلفة الكيلو فقط.
-  const totalCost = rawTotalCost;
+  // تكلفة التعبئة المدخلة لكل كيلو تُحسب على إجمالي الكمية الوزنية.
+  const packagingTotalCost = activePackagingCostPerKg * totalQuantityKg;
+
+  // إجمالي تكلفة المنتج = إجمالي تكلفة الخامات + إجمالي تكلفة التعبئة.
+  const totalCost = rawTotalCost + packagingTotalCost;
 
   /* Products and Statistics */
 
@@ -2286,12 +2287,15 @@ function processedMealsManufacturingCost() {
       const saved = result?.product || result?.data?.product;
       if (!saved)
         throw new Error(result?.message || "السيرفر لم يرجع المنتج المحفوظ");
+      const normalizedSaved = { ...product, ...saved };
       setProducts((previous) =>
         editingId !== null
           ? previous.map((item) =>
-              String(item.id) === String(saved.id) ? saved : item,
+              String(item.id) === String(normalizedSaved.id)
+                ? normalizedSaved
+                : item,
             )
-          : [saved, ...previous],
+          : [normalizedSaved, ...previous],
       );
       resetForm();
       alert("تم حفظ المنتج في قاعدة البيانات بنجاح");
@@ -3110,7 +3114,7 @@ function processedMealsManufacturingCost() {
                             </span>
                           </td>
                           <td className="border-b border-emerald-100 px-4 py-4 text-sm font-extrabold text-emerald-700">
-                            تُضاف إلى تكلفة الكيلو
+                            تُضاف إلى إجمالي تكلفة المنتج
                           </td>
                           <td className="border-b border-emerald-100 px-4 py-4 text-center">
                             <button
@@ -3162,7 +3166,7 @@ function processedMealsManufacturingCost() {
                   </h3>
                 </div>
 
-                <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
                   <div className="rounded-xl border border-blue-100 bg-blue-50 p-5">
                     <p className="text-sm font-medium text-blue-700">
                       إجمالي الكمية الوزنية
@@ -3176,26 +3180,35 @@ function processedMealsManufacturingCost() {
 
                   <div className="rounded-xl border border-slate-200 bg-slate-50 p-5">
                     <p className="text-sm font-medium text-slate-500">
-                      إجمالي تكلفة الخامات فقط
+                      إجمالي تكلفة الخامات
                     </p>
 
                     <p className="mt-3 text-2xl font-extrabold text-slate-800">
-                      {money(totalCost)}
-
+                      {money(rawTotalCost)}
                       <span className="mr-2 text-sm font-bold text-slate-500">
                         جنيه
                       </span>
                     </p>
                   </div>
 
+                  <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-5">
+                    <p className="text-sm font-medium text-emerald-700">
+                      إجمالي تكلفة التعبئة
+                    </p>
+
+                    <p className="mt-3 text-2xl font-extrabold text-emerald-800">
+                      {money(packagingTotalCost)}
+                      <span className="mr-2 text-sm font-bold">جنيه</span>
+                    </p>
+                  </div>
+
                   <div className="rounded-xl border border-orange-200 bg-orange-50 p-5">
                     <p className="text-sm font-medium text-orange-700">
-                      تكلفة الكيلو الواحد
+                      إجمالي التكلفة النهائية
                     </p>
 
                     <p className="mt-3 text-2xl font-extrabold text-orange-700">
-                      {money(costPerKg)}
-
+                      {money(totalCost)}
                       <span className="mr-2 text-sm font-bold">جنيه</span>
                     </p>
                   </div>
@@ -3295,9 +3308,6 @@ function processedMealsManufacturingCost() {
                     <th className="whitespace-nowrap px-4 py-4 text-sm">
                       إجمالي التكلفة
                     </th>
-                    <th className="whitespace-nowrap px-4 py-4 text-sm">
-                      تكلفة الكيلو
-                    </th>
                     <th className="whitespace-nowrap px-4 py-4 text-center text-sm">
                       الإجراءات
                     </th>
@@ -3340,12 +3350,6 @@ function processedMealsManufacturingCost() {
 
                         <td className="whitespace-nowrap border-b border-slate-100 px-4 py-4 text-sm font-semibold text-slate-700">
                           {money(item.totalCost)} جنيه
-                        </td>
-
-                        <td className="whitespace-nowrap border-b border-slate-100 px-4 py-4">
-                          <span className="font-extrabold text-orange-700">
-                            {money(item.costPerKg)} جنيه
-                          </span>
                         </td>
 
                         <td className="border-b border-slate-100 px-4 py-4">
@@ -3508,10 +3512,10 @@ function processedMealsManufacturingCost() {
                     </div>
 
                     <div className="rounded-2xl border border-orange-100 bg-white p-4 shadow-sm">
-                      <p className="text-sm text-slate-500">تكلفة الكيلو</p>
+                      <p className="text-sm text-slate-500">إجمالي تكلفة التعبئة</p>
 
                       <p className="mt-2 text-xl font-extrabold text-orange-700">
-                        {money(selectedProduct.costPerKg)} جنيه
+                        {money(selectedProduct.packagingTotalCost ?? (Number(selectedProduct.packagingCostPerKg || 0) * Number(selectedProduct.totalQuantityKg || 0)))} جنيه
                       </p>
                     </div>
                   </div>
@@ -3772,7 +3776,7 @@ function processedMealsManufacturingCost() {
                                 </span>
                               </td>
                               <td className="border-b border-emerald-100 px-4 py-4 text-sm font-extrabold text-emerald-700">
-                                تُضاف إلى تكلفة الكيلو
+                                تُضاف إلى إجمالي تكلفة المنتج
                               </td>
                               <td className="border-b border-emerald-100 px-4 py-4">
                                 <div className="flex items-center justify-center gap-2">
@@ -3889,11 +3893,11 @@ function processedMealsManufacturingCost() {
 
                       <div>
                         <p className="text-xs text-slate-500">
-                          تكلفة الكيلو الواحد
+                          إجمالي تكلفة التعبئة
                         </p>
 
                         <p className="mt-1 font-extrabold text-orange-700">
-                          {money(selectedProduct.costPerKg)} جنيه
+                          {money(selectedProduct.packagingTotalCost ?? (Number(selectedProduct.packagingCostPerKg || 0) * Number(selectedProduct.totalQuantityKg || 0)))} جنيه
                         </p>
                       </div>
                     </div>
