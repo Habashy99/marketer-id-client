@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import Header from "../../header.jsx";
-import { sendHttpReq } from "../../../lib/httpHandler";
+import { sendHttpReq } from "../../../lib/httpHandler.jsx";
 
 const today = () => {
   const value = new Date();
@@ -26,7 +26,7 @@ const readResponse = async (url) => {
   return response || {};
 };
 
-export default function PizzaReports() {
+export default function processedMealsReports() {
   const navigate = useNavigate();
   const [date, setDate] = useState(today());
   const [threshold, setThreshold] = useState("10");
@@ -42,7 +42,7 @@ export default function PizzaReports() {
     setLoading(true);
     setError("");
     try {
-      const result = await readResponse(`pizza-reports?date=${encodeURIComponent(date)}`);
+      const result = await readResponse(`processedMeals-reports?date=${encodeURIComponent(date)}`);
       setProducts(Array.isArray(result.products) ? result.products : []);
       setCategories(Array.isArray(result.categories) ? result.categories : []);
       setNewSellingPrices({});
@@ -62,7 +62,7 @@ export default function PizzaReports() {
       // fetch مباشرةً هنا حتى نستطيع قراءة ملف Excel كـ Blob.
       const API_BASE_URL = "http://127.0.0.1:3000";
       const exportUrl =
-        `${API_BASE_URL}/pizza-reports/export` +
+        `${API_BASE_URL}/processedMeals-reports/export` +
         `?date=${encodeURIComponent(date)}` +
         `&threshold=${encodeURIComponent(threshold)}` +
         `&proposed=${encodeURIComponent(JSON.stringify(newSellingPrices))}`;
@@ -99,7 +99,7 @@ export default function PizzaReports() {
       const objectUrl = window.URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = objectUrl;
-      link.download = `Pizza-Cost-Report-${date}.xlsx`;
+      link.download = `processedMeals-Cost-Report-${date}.xlsx`;
       document.body.appendChild(link);
       link.click();
       link.remove();

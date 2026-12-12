@@ -1,6 +1,9 @@
 
 import { useState } from "react";
-import { getPhotoUrl, PHOTO_FIELDS } from "../../helpers/coordinatorHelpers";
+import {
+    getPhotoUrl,
+    PHOTO_FIELDS,
+} from "../../helpers/coordinatorHelpers";
 
 export default function CoordinatorPhotos({
     coordinator,
@@ -30,7 +33,7 @@ export default function CoordinatorPhotos({
 
     return (
         <>
-            <div className="flex flex-wrap gap-2">
+            <div className="flex flex-wrap gap-3">
                 {photos.map((photo) => (
                     <button
                         key={photo.key}
@@ -40,23 +43,17 @@ export default function CoordinatorPhotos({
                             event.stopPropagation();
                             setSelectedPhoto(photo);
                         }}
-                        className="overflow-hidden rounded-lg border border-gray-300 bg-gray-50 hover:border-orange-500"
+                        className="flex items-center justify-center overflow-hidden rounded-lg border border-gray-300 bg-gray-50 p-1 transition hover:border-orange-500"
                     >
                         <img
                             src={photo.url}
                             alt={photo.label}
                             className={
                                 compact
-                                    ? "h-12 w-12 object-cover"
-                                    : "h-28 w-28 object-cover"
+                                    ? "h-12 w-12 object-contain"
+                                    : "h-28 w-28 object-contain"
                             }
                             loading="lazy"
-                            onLoad={() => {
-                                console.log(
-                                    `Loaded image: ${photo.label}`,
-                                    photo.url
-                                );
-                            }}
                             onError={(event) => {
                                 console.error(
                                     `Failed to load image: ${photo.label}`,
@@ -76,7 +73,7 @@ export default function CoordinatorPhotos({
                     onClick={() => setSelectedPhoto(null)}
                 >
                     <div
-                        className="relative rounded-lg bg-white p-3"
+                        className="relative flex max-h-[90vh] max-w-[95vw] flex-col items-center rounded-lg bg-white p-3"
                         onClick={(event) => event.stopPropagation()}
                     >
                         <button
@@ -91,7 +88,7 @@ export default function CoordinatorPhotos({
                         <img
                             src={selectedPhoto.url}
                             alt={selectedPhoto.label}
-                            className="max-h-[80vh] max-w-[90vw] rounded-lg object-contain"
+                            className="max-h-[80vh] max-w-full rounded-lg object-contain"
                         />
 
                         <p className="mt-2 text-center font-semibold">

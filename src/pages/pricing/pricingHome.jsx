@@ -52,7 +52,7 @@ const pricingSections = [
     description:
       "إدارة تكاليف تصنيع البيتزا وتحديد هوامش الربح ومتابعة أسعار البيع للمنتجات.",
     icon: "🍕",
-    path: "/pricing/pizza",
+    path: "/pricing/processedMeals",
     gradient: "from-red-500 to-rose-500",
     light: "bg-red-50",
     iconColor: "text-red-600",

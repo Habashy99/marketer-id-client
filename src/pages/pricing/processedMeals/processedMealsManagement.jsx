@@ -1,4 +1,3 @@
-
 import { useNavigate } from "react-router-dom";
 import Header from "../../../components/header";
 
@@ -8,7 +7,7 @@ const pricingScreens = [
     description:
       "إدارة منتجات البيتزا والخامات والمكونات المستخدمة، ومتابعة تكاليف التصنيع وحساب تكلفة إنتاج كل منتج.",
     icon: "🍕",
-    path: "/pricing/pizza/manufacturing",
+    path: "/pricing/processedMeals/manufacturing",
     number: "01",
   },
   {
@@ -16,7 +15,7 @@ const pricingScreens = [
     description:
       "إدارة وتحديد هوامش الربح لمنتجات البيتزا، ومراجعة تكاليف التصنيع وتحديد أسعار البيع المناسبة.",
     icon: "💰",
-    path: "/pricing/pizza/margins",
+    path: "/pricing/processedMeals/margins",
     number: "02",
   },
   {
@@ -24,12 +23,12 @@ const pricingScreens = [
     description:
       "مراجعة تكاليف منتجات البيتزا ومقارنتها بالتكاليف السابقة وأسعار البيع الحالية، ومتابعة نسب الزيادة واقتراح أسعار بيع جديدة.",
     icon: "📊",
-    path: "/pricing/pizza/reports",
+    path: "/pricing/processedMeals/reports",
     number: "03",
   },
 ];
 
-function PizzaManagement() {
+function ProcessedMealsManagement() {
   const navigate = useNavigate();
 
   return (
@@ -187,4 +186,4 @@ function PizzaManagement() {
   );
 }
 
-export default PizzaManagement;
+export default ProcessedMealsManagement;

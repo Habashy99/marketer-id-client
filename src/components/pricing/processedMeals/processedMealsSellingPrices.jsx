@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import Header from "../../header.jsx";
-import { sendHttpReq } from "../../../lib/httpHandler";
+import { sendHttpReq } from "../../../lib/httpHandler.jsx";
 import { API_BASE_URL } from "../../../lib/apiBase.js";
 const TODAY = new Date().toISOString().slice(0, 10);
 
@@ -19,7 +19,7 @@ const CATEGORIES = [
 /* API                                                                         */
 /* -------------------------------------------------------------------------- */
 
-const API_BASE = "/pizza-selling-prices";
+const API_BASE = "/processedMeals-selling-prices";
 
 const apiRequest = async (path, method = "GET", body) => {
   const response = await sendHttpReq(`${API_BASE}${path}`, method, body);
@@ -238,7 +238,7 @@ const mapCostProduct = (product) => {
 /* Component                                                                   */
 /* -------------------------------------------------------------------------- */
 
-function PizzaSellingPrices() {
+function processedMealsSellingPrices() {
   const navigate = useNavigate();
 
   const inputClass =
@@ -414,7 +414,7 @@ function PizzaSellingPrices() {
           : [],
       );
     } catch (requestError) {
-      console.error("[PizzaPizzaSellingPrices] Refresh error:", requestError);
+      console.error("[ProcessedMealsSellingPrices] Refresh error:", requestError);
 
       setError(requestError.message || "حدث خطأ أثناء تحميل بيانات الأسعار.");
     } finally {
@@ -438,7 +438,7 @@ function PizzaSellingPrices() {
     if (!showHistory) return;
 
     loadHistory().catch((requestError) => {
-      console.error("[PizzaPizzaSellingPrices] History error:", requestError);
+      console.error("[ProcessedMealsSellingPrices] History error:", requestError);
       setError(requestError.message || "حدث خطأ أثناء تحميل السجل التاريخي.");
     });
   }, [showHistory, historyCategory]);
@@ -609,7 +609,7 @@ function PizzaSellingPrices() {
       })
       .catch((requestError) => {
         console.error(
-          "[PizzaPizzaSellingPrices] Review costs error:",
+          "[ProcessedMealsSellingPrices] Review costs error:",
           requestError,
         );
 
@@ -850,7 +850,7 @@ function PizzaSellingPrices() {
       );
     } catch (requestError) {
       console.error(
-        "[PizzaPizzaSellingPrices] Saving margins error:",
+        "[ProcessedMealsSellingPrices] Saving margins error:",
         requestError,
       );
 
@@ -878,7 +878,7 @@ function PizzaSellingPrices() {
     try {
       // استخدم fetch مباشرةً حتى نستلم الاستجابة الثنائية كـ Blob دون تحويلها إلى نص.
       const response = await fetch(
-        `${API_BASE_URL}/pizza-selling-prices/execute-sale/export?date=${encodeURIComponent(selectedDate)}`,
+        `${API_BASE_URL}/processedMeals-selling-prices/execute-sale/export?date=${encodeURIComponent(selectedDate)}`,
         {
           method: "GET",
           credentials: "include",
@@ -944,7 +944,7 @@ function PizzaSellingPrices() {
       const url = window.URL.createObjectURL(fileBlob);
       const link = document.createElement("a");
       link.href = url;
-      link.download = `pizza-selling-execution-${selectedDate}.xlsx`;
+      link.download = `processedMeals-selling-execution-${selectedDate}.xlsx`;
       document.body.appendChild(link);
       link.click();
       link.remove();
@@ -957,7 +957,7 @@ function PizzaSellingPrices() {
         "success",
       );
     } catch (requestError) {
-      console.error("[PizzaSellingPrices] Execute sale error:", requestError);
+      console.error("[ProcessedMealsSellingPrices] Execute sale error:", requestError);
       showNotice(requestError.message || "تعذر تجهيز ملف تنفيذ بيع البيتزا.");
     } finally {
       setExecutingSale(false);
@@ -996,7 +996,7 @@ function PizzaSellingPrices() {
       showNotice("تم حذف فترة هامش الربح بنجاح.", "success");
     } catch (requestError) {
       console.error(
-        "[PizzaPizzaSellingPrices] Deleting margin error:",
+        "[ProcessedMealsSellingPrices] Deleting margin error:",
         requestError,
       );
 
@@ -1105,7 +1105,7 @@ function PizzaSellingPrices() {
 
               <button
                 type="button"
-                onClick={() => navigate("/pricing/pizza")}
+                onClick={() => navigate("/pricing/processedMeals")}
                 className={`${buttonClass} border border-slate-200 bg-white text-slate-700 shadow-sm hover:bg-slate-50`}
               >
                 ← إدارة قطاع البيتزا
@@ -2209,4 +2209,4 @@ function PizzaSellingPrices() {
   );
 }
 
-export default PizzaSellingPrices;
+export default processedMealsSellingPrices;

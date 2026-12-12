@@ -148,6 +148,7 @@ function getCoordinatorFields() {
   return fields;
 }
 
+// تجهيز نسخة مقصوصة فقط عندما يختار المستخدم القص.
 function createCroppedImage(imageFile, croppedAreaPixels) {
   return new Promise((resolve, reject) => {
     const imageUrl = URL.createObjectURL(imageFile);
@@ -235,6 +236,8 @@ function createCroppedImage(imageFile, croppedAreaPixels) {
   });
 }
 
+// نافذة معاينة الصورة: تعرض الصورة كاملة أولاً.
+// القص لا يبدأ إلا عندما يضغط المستخدم على زر "قص الصورة".
 function ImageCropModal({
   file,
   aspect = 1,
@@ -245,6 +248,7 @@ function ImageCropModal({
   const [crop, setCrop] = useState({ x: 0, y: 0 });
   const [zoom, setZoom] = useState(1);
   const [croppedAreaPixels, setCroppedAreaPixels] = useState(null);
+  const [cropping, setCropping] = useState(false);
   const [processing, setProcessing] = useState(false);
   const [error, setError] = useState("");
 
@@ -261,9 +265,22 @@ function ImageCropModal({
     setCroppedAreaPixels(croppedPixels);
   }, []);
 
-  async function handleConfirm() {
+  // رفع الملف الأصلي كما اختاره المستخدم بدون أي تعديل.
+  function handleUploadOriginal() {
+    if (!file || processing) return;
+
+    onConfirm(file);
+  }
+
+  // الانتقال إلى وضع القص الاختياري.
+  function handleStartCropping() {
+    setError("");
+    setCropping(true);
+  }
+
+  async function handleConfirmCrop() {
     if (!croppedAreaPixels) {
-      setError("يرجى تحديد مساحة الصورة.");
+      setError("تعذر تحديد مساحة القص، حاول تحريك الصورة أو تكبيرها.");
       return;
     }
 
@@ -292,49 +309,70 @@ function ImageCropModal({
     >
       <div
         dir="rtl"
-        className="w-full max-w-xl rounded-xl bg-white p-5 shadow-2xl"
+        className="w-full max-w-2xl rounded-xl bg-white p-5 shadow-2xl"
         onClick={(event) => event.stopPropagation()}
       >
-        <h3 className="mb-4 text-lg font-bold text-orange-700">
-          قص الصورة قبل الرفع
+        <h3 className="mb-2 text-lg font-bold text-orange-700">
+          {cropping ? "قص الصورة" : "معاينة الصورة"}
         </h3>
 
-        <div className="relative h-87.5 w-full overflow-hidden rounded-lg bg-gray-900">
-          <Cropper
-            image={imageUrl}
-            crop={crop}
-            zoom={zoom}
-            aspect={aspect}
-            onCropChange={setCrop}
-            onZoomChange={setZoom}
-            onCropComplete={handleCropComplete}
-            restrictPosition={false}
-          />
-        </div>
+        <p className="mb-4 text-sm text-gray-600">
+          {cropping
+            ? "حدد الجزء الذي تريد الاحتفاظ به، ويمكنك تحريك الصورة وتكبيرها وتصغيرها."
+            : "الصورة معروضة بالكامل. يمكنك رفعها كما هي أو اختيار قص جزء منها."}
+        </p>
 
-        <div className="mt-5">
-          <label className="mb-2 block text-sm font-semibold">
-            تكبير وتصغير الصورة
-          </label>
-
-          <input
-            type="range"
-            min={1}
-            max={10}
-            step={0.1}
-            value={zoom}
-            onChange={(event) =>
-              setZoom(Number(event.target.value))
-            }
-            className="w-full accent-orange-600"
-          />
-        </div>
-
-        {error && (
-          <p className="mt-3 text-sm text-red-600">{error}</p>
+        {!cropping ? (
+          // عرض الصورة كاملة بدون قص أو تغيير لنسبة أبعادها.
+          <div className="flex h-[55vh] min-h-62.5 max-h-125 w-full items-center justify-center overflow-hidden rounded-lg bg-gray-900 p-2">
+            <img
+              src={imageUrl}
+              alt="معاينة الصورة كاملة"
+              className="h-full w-full object-contain"
+            />
+          </div>
+        ) : (
+          <div className="relative h-[55vh] min-h-62.5 max-h-125 w-full overflow-hidden rounded-lg bg-gray-900">
+            <Cropper
+              image={imageUrl}
+              crop={crop}
+              zoom={zoom}
+              aspect={aspect}
+              onCropChange={setCrop}
+              onZoomChange={setZoom}
+              onCropComplete={handleCropComplete}
+              restrictPosition={false}
+            />
+          </div>
         )}
 
-        <div className="mt-5 flex justify-end gap-3">
+        {cropping && (
+          <div className="mt-5">
+            <label className="mb-2 block text-sm font-semibold">
+              تكبير وتصغير الصورة
+            </label>
+
+            <input
+              type="range"
+              min={1}
+              max={10}
+              step={0.1}
+              value={zoom}
+              onChange={(event) =>
+                setZoom(Number(event.target.value))
+              }
+              className="w-full accent-orange-600"
+            />
+          </div>
+        )}
+
+        {error && (
+          <p role="alert" className="mt-3 text-sm text-red-600">
+            {error}
+          </p>
+        )}
+
+        <div className="mt-5 flex flex-wrap justify-between gap-3">
           <button
             type="button"
             onClick={onCancel}
@@ -344,16 +382,54 @@ function ImageCropModal({
             إلغاء
           </button>
 
-          <button
-            type="button"
-            onClick={handleConfirm}
-            disabled={processing}
-            className="rounded-lg bg-orange-600 px-5 py-2 text-white hover:bg-orange-700 disabled:opacity-50"
-          >
-            {processing
-              ? "جاري تجهيز الصورة..."
-              : "تأكيد القص"}
-          </button>
+          <div className="flex flex-wrap gap-2">
+            {!cropping ? (
+              <>
+                <button
+                  type="button"
+                  onClick={handleStartCropping}
+                  disabled={processing}
+                  className="rounded-lg border border-orange-600 px-5 py-2 text-orange-700 hover:bg-orange-50 disabled:opacity-50"
+                >
+                  قص الصورة
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleUploadOriginal}
+                  disabled={processing}
+                  className="rounded-lg bg-green-600 px-5 py-2 text-white hover:bg-green-700 disabled:opacity-50"
+                >
+                  رفع الصورة كاملة
+                </button>
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCropping(false);
+                    setError("");
+                  }}
+                  disabled={processing}
+                  className="rounded-lg bg-gray-200 px-5 py-2 hover:bg-gray-300 disabled:opacity-50"
+                >
+                  رجوع للمعاينة
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleConfirmCrop}
+                  disabled={processing}
+                  className="rounded-lg bg-orange-600 px-5 py-2 text-white hover:bg-orange-700 disabled:opacity-50"
+                >
+                  {processing
+                    ? "جاري تجهيز الصورة..."
+                    : "قص ورفع الصورة"}
+                </button>
+              </>
+            )}
+          </div>
         </div>
       </div>
     </div>
@@ -366,6 +442,7 @@ function PhotoInputs({ coordinator, photos, setPhotos }) {
   function handleFileSelect(event, photo) {
     const file = event.target.files?.[0];
 
+    // السماح باختيار نفس الملف مرة أخرى.
     event.target.value = "";
 
     if (!file) return;
@@ -381,10 +458,12 @@ function PhotoInputs({ coordinator, photos, setPhotos }) {
     });
   }
 
-  function handleCropConfirm(croppedFile) {
+  function handlePhotoConfirm(selectedFile) {
+    if (!pendingPhoto) return;
+
     setPhotos((previous) => ({
       ...previous,
-      [pendingPhoto.photo.key]: croppedFile,
+      [pendingPhoto.photo.key]: selectedFile,
     }));
 
     setPendingPhoto(null);
@@ -432,7 +511,7 @@ function PhotoInputs({ coordinator, photos, setPhotos }) {
               : 4 / 3
           }
           onCancel={() => setPendingPhoto(null)}
-          onConfirm={handleCropConfirm}
+          onConfirm={handlePhotoConfirm}
         />
       )}
     </>
@@ -550,8 +629,6 @@ export default function CoordinatorDetailsModal({
       return;
     }
 
-    // الشركة / المورد وشركة الدعاية حقول اختيارية.
-    // نرسل قيمة فارغة عند عدم الاختيار أو عند مسح الاختيار.
     const formData = new FormData();
 
     formData.append("id", String(coordinator.id));
@@ -564,13 +641,18 @@ export default function CoordinatorDetailsModal({
       }
     }
 
-    // تأكيد إرسال الحقلين حتى لو المستخدم سابهم فاضيين.
-    formData.set("companyName", String(selectedValue(form.company_name)).trim());
+    // إرسال الحقلين حتى لو المستخدم سابهم فاضيين.
+    formData.set(
+      "companyName",
+      String(selectedValue(form.company_name)).trim(),
+    );
+
     formData.set(
       "advertisingCompanyId",
       String(selectedValue(form.advertising_company_id)).trim(),
     );
 
+    // رفع الملفات الأصلية أو الملفات المقصوصة حسب اختيار المستخدم.
     for (const photo of PHOTO_FIELDS) {
       const file = photos[photo.key];
 

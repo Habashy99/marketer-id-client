@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import Header from "../../header.jsx";
 import { useNavigate } from "react-router-dom";
-import { sendHttpReq } from "../../../lib/httpHandler";
+import { sendHttpReq } from "../../../lib/httpHandler.jsx";
 import { API_BASE_URL } from "../../../lib/apiBase.js";
 const requestData = async (url, method = "GET", body) => {
   const response = await sendHttpReq(url, method, body);
@@ -521,7 +521,7 @@ const calculateIngredientQuantityKg = (draft, pricing) => {
 /* Component                                                                  */
 /* -------------------------------------------------------------------------- */
 
-function PizzaManufacturingCost() {
+function processedMealsManufacturingCost() {
     const navigate = useNavigate();
   /* Shared Data */
 
@@ -595,8 +595,8 @@ function PizzaManufacturingCost() {
     const loadPageData = async () => {
       try {
         const [shared, saved] = await Promise.all([
-          requestData("pizza-manufacturing-cost/shared-data"),
-          requestData("pizza-manufacturing-cost/products"),
+          requestData("processedMeals-manufacturing-cost/shared-data"),
+          requestData("processedMeals-manufacturing-cost/products"),
         ]);
         if (!active) return;
         const data = shared?.data || shared || {};
@@ -665,7 +665,7 @@ function PizzaManufacturingCost() {
     setHasSearched(true);
     try {
       const result = await requestData(
-        `pizza-manufacturing-cost/materials/search/${encodeURIComponent(value)}`,
+        `processedMeals-manufacturing-cost/materials/search/${encodeURIComponent(value)}`,
       );
       if (result?.success === false) {
         setResults([]);
@@ -1857,7 +1857,7 @@ function PizzaManufacturingCost() {
 
     try {
       const result = await requestData(
-        `pizza-manufacturing-cost/products/${product.id}`,
+        `processedMeals-manufacturing-cost/products/${product.id}`,
       );
 
       const details =
@@ -2055,7 +2055,7 @@ function PizzaManufacturingCost() {
 
     try {
       const result = await requestData(
-        `pizza-manufacturing-cost/product/${encodeURIComponent(scaleCode)}`,
+        `processedMeals-manufacturing-cost/product/${encodeURIComponent(scaleCode)}`,
       );
       const apiProduct =
         result?.product || result?.data?.product || result?.data || null;
@@ -2278,8 +2278,8 @@ function PizzaManufacturingCost() {
     try {
       const result = await requestData(
         editingId !== null
-          ? `pizza-manufacturing-cost/products/${editingId}`
-          : "pizza-manufacturing-cost/products",
+          ? `processedMeals-manufacturing-cost/products/${editingId}`
+          : "processedMeals-manufacturing-cost/products",
         editingId !== null ? "PUT" : "POST",
         product,
       );
@@ -2325,7 +2325,7 @@ function PizzaManufacturingCost() {
   const deleteProduct = async (id) => {
     if (!window.confirm("هل تريد حذف المنتج؟")) return;
     try {
-      await requestData(`pizza-manufacturing-cost/products/${id}`, "DELETE");
+      await requestData(`processedMeals-manufacturing-cost/products/${id}`, "DELETE");
       setProducts((prev) =>
         prev.filter((item) => String(item.id) !== String(id)),
       );
@@ -2370,7 +2370,7 @@ function PizzaManufacturingCost() {
 
     try {
       const result = await requestData(
-        `pizza-manufacturing-cost/products/${selectedProductId}`,
+        `processedMeals-manufacturing-cost/products/${selectedProductId}`,
         "PUT",
         updated,
       );
@@ -2553,14 +2553,14 @@ function PizzaManufacturingCost() {
     },
   ];
 
-  const exportPizzaExchangeCost = async () => {
+  const exportProcessedMealsExchangeCost = async () => {
     if (!exchangeExportDate) return alert("حدد تاريخ أولاً");
 
     setIsExportingExchangeCost(true);
     try {
       // طلب ملف Excel مباشرةً دون تغيير sendHttpReq المستخدمة في باقي الصفحات.
       const response = await fetch(
-        `${API_BASE_URL}/pizza-manufacturing-cost/daily-exchange-cost/export?date=${encodeURIComponent(exchangeExportDate)}`,
+        `${API_BASE_URL}/processedMeals-manufacturing-cost/daily-exchange-cost/export?date=${encodeURIComponent(exchangeExportDate)}`,
         {
           method: "GET",
           credentials: "include",
@@ -2588,13 +2588,13 @@ function PizzaManufacturingCost() {
       const url = window.URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = url;
-      link.download = `pizza-daily-exchange-cost-${exchangeExportDate}.xlsx`;
+      link.download = `processedMeals-daily-exchange-cost-${exchangeExportDate}.xlsx`;
       document.body.appendChild(link);
       link.click();
       link.remove();
       window.URL.revokeObjectURL(url);
     } catch (error) {
-      console.error("Pizza exchange cost export failed:", error);
+      console.error("processedMeals exchange cost export failed:", error);
       alert(error.message || "تعذر تنفيذ تكلفة البيتزا");
     } finally {
       setIsExportingExchangeCost(false);
@@ -2655,7 +2655,7 @@ function PizzaManufacturingCost() {
               </label>
               <button
                 type="button"
-                onClick={exportPizzaExchangeCost}
+                onClick={exportProcessedMealsExchangeCost}
                 disabled={isExportingExchangeCost}
                 className="inline-flex w-fit items-center justify-center gap-2 rounded-xl bg-orange-600 px-5 py-3 text-sm font-bold text-white shadow-sm transition hover:bg-orange-700 disabled:cursor-not-allowed disabled:opacity-60"
               >
@@ -2665,7 +2665,7 @@ function PizzaManufacturingCost() {
               </button>
               <button
                 type="button"
-                onClick={() => navigate("/pricing/pizza")}
+                onClick={() => navigate("/pricing/processedMeals")}
                 className="inline-flex w-fit items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-5 py-3 text-sm font-bold text-slate-700 shadow-sm transition hover:border-orange-300 hover:bg-orange-50 hover:text-orange-700"
               >
                 <span aria-hidden="true">←</span>
@@ -3924,4 +3924,4 @@ function PizzaManufacturingCost() {
   );
 }
 
-export default PizzaManufacturingCost;
+export default processedMealsManufacturingCost;
