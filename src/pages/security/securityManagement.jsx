@@ -2805,7 +2805,6 @@ export default function SecurityManagement() {
                         onChange={handleChange}
                         maxLength={14}
                         inputMode="numeric"
-                        disabled={Boolean(editingRecord)}
                         placeholder="14 رقم"
                         className="form-input disabled:bg-gray-100 disabled:text-gray-500"
                       />
