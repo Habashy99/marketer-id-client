@@ -54,18 +54,6 @@ const pricingSections = [
     label: "إدارة قطاع الأسماك",
     permission: 55,
   },
-  {
-    title: "المنتجات المصنعة",
-    description:
-      "إدارة تكاليف تصنيع المنتجات المصنعة وتحديد هوامش الربح ومتابعة أسعار البيع والتقارير.",
-    icon: "🍕",
-    path: "/pricing/processedMeals",
-    gradient: "from-red-500 to-rose-500",
-    light: "bg-red-50",
-    iconColor: "text-red-600",
-    label: "إدارة قطاع المنتجات المصنعة",
-    permission: 56,
-  },
 ];
 
 function PricingHome() {

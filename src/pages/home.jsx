@@ -14,6 +14,7 @@ const MARKETING_PERMISSION_ID = 21;
 const PRICING_PERMISSION_ID = 22;
 const SECURITY_PERMISSION_ID = 33;
 const APPOINTMENTS_PERMISSION_ID = 39;
+const FOOD_AND_BEVERAGE_MANAGEMENT_PERMISSION_ID = 64;
 
 function Home() {
   const navigate = useNavigate();
@@ -32,6 +33,10 @@ function Home() {
 
   const canAccessAppointments =
     admin || hasParentPermission(user, APPOINTMENTS_PERMISSION_ID);
+
+  const canAccessFoodAndBeverage =
+    admin ||
+    hasParentPermission(user, FOOD_AND_BEVERAGE_MANAGEMENT_PERMISSION_ID);
 
   const systems = [
     {
@@ -64,11 +69,15 @@ function Home() {
       path: "/appointments",
       visible: canAccessAppointments,
     },
+    {
+      title: "إدارة الأغذية والمشروبات",
+      description: "إدارة المنتجات الغذائية والمشروبات.",
+      path: "/foodandBeverageManagement",
+      visible: canAccessFoodAndBeverage,
+    },
   ];
 
-  const availableSystems = systems.filter(
-    (system) => system.visible
-  );
+  const availableSystems = systems.filter((system) => system.visible);
 
   return (
     <div className="min-h-screen">
@@ -80,7 +89,6 @@ function Home() {
       {/* Main Content */}
       <main className="flex min-h-[calc(100vh-80px)] items-center justify-center bg-slate-100 bg-[url('/images/gomla_market_company_cover.jpg')] bg-cover bg-center p-6">
         <div className="w-full max-w-5xl rounded-2xl bg-white p-8 text-center shadow-xl sm:p-10">
-
           {/* Welcome Section */}
           <h1 className="text-3xl font-bold text-orange-600">
             مرحباً بك في إدارة جملة ماركت
@@ -147,7 +155,6 @@ function Home() {
               </span>
             </p>
           </div>
-
         </div>
       </main>
     </div>

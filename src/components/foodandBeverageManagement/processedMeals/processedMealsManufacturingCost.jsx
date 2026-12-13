@@ -2669,11 +2669,11 @@ function processedMealsManufacturingCost() {
               </button>
               <button
                 type="button"
-                onClick={() => navigate("/pricing/processedMeals")}
+                onClick={() =>  navigate("/foodandBeverageManagement/processedMeals")}
                 className="inline-flex w-fit items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-5 py-3 text-sm font-bold text-slate-700 shadow-sm transition hover:border-orange-300 hover:bg-orange-50 hover:text-orange-700"
               >
                 <span aria-hidden="true">←</span>
-                العودة
+                 العودة لإدارة المنتجات المصنعة
               </button>
             </div>
           </div>

@@ -1105,10 +1105,10 @@ function processedMealsSellingPrices() {
 
               <button
                 type="button"
-                onClick={() => navigate("/pricing/processedMeals")}
+                onClick={() =>  navigate("/foodandBeverageManagement/processedMeals")}
                 className={`${buttonClass} border border-slate-200 bg-white text-slate-700 shadow-sm hover:bg-slate-50`}
               >
-                ← إدارة قطاع الالمنتجات المصنعه
+               العودة لإدارة المنتجات المصنعة
               </button>
             </div>
           </div>

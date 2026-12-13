@@ -4,13 +4,13 @@ import Header from "../../../components/header";
 import { useAuth } from "../../../context/authContext";
 import { hasPermission } from "../../../helpers/permissions";
 
-const pricingScreens = [
+const foodDevelopmentScreens = [
   {
     title: "تكلفة التصنيع",
     description:
       "إدارة منتجات الوجبات المصنعة والخامات والمكونات المستخدمة، ومتابعة تكاليف التصنيع وحساب تكلفة إنتاج كل منتج.",
     icon: "🍕",
-    path: "/pricing/processedMeals/manufacturing",
+    path: "/foodandBeverageManagement/processedMeals/manufacturing",
     number: "01",
     permission: 61,
   },
@@ -19,7 +19,7 @@ const pricingScreens = [
     description:
       "إدارة وتحديد هوامش الربح لمنتجات الوجبات المصنعة ومراجعة تكاليف التصنيع وتحديد أسعار البيع المناسبة.",
     icon: "💰",
-    path: "/pricing/processedMeals/margins",
+    path: "/foodandBeverageManagement/processedMeals/margins",
     number: "02",
     permission: 62,
   },
@@ -28,7 +28,7 @@ const pricingScreens = [
     description:
       "مراجعة تكاليف منتجات الوجبات المصنعة ومقارنتها بالتكاليف السابقة وأسعار البيع الحالية، ومتابعة نسب الزيادة واقتراح أسعار بيع جديدة.",
     icon: "📊",
-    path: "/pricing/processedMeals/reports",
+    path: "/foodandBeverageManagement/processedMeals/reports",
     number: "03",
     permission: 63,
   },
@@ -39,7 +39,7 @@ function ProcessedMealsManagement() {
   const { user, isAuthLoading } = useAuth();
 
   // عرض الشاشات التي يمتلك المستخدم صلاحيتها فقط
-  const visibleScreens = pricingScreens.filter((screen) =>
+  const visibleScreens = foodDevelopmentScreens.filter((screen) =>
     hasPermission(user, screen.permission)
   );
 
@@ -81,10 +81,10 @@ function ProcessedMealsManagement() {
 
           <button
             type="button"
-            onClick={() => navigate("/pricing")}
+            onClick={() => navigate("/foodandBeverageManagement")}
             className="flex items-center justify-center gap-2 rounded-xl bg-slate-800 px-6 py-3 font-bold text-white transition hover:bg-slate-900"
           >
-            <span>العودة إلى نظام التسعير</span>
+            <span>العودة إلى إدارة الأغذية والمشروبات</span>
             <span>←</span>
           </button>
         </div>
@@ -94,10 +94,10 @@ function ProcessedMealsManagement() {
           <div className="mb-6 flex flex-wrap items-center gap-2 text-sm font-semibold text-slate-400">
             <button
               type="button"
-              onClick={() => navigate("/pricing")}
+              onClick={() => navigate("/foodandBeverageManagement")}
               className="transition hover:text-red-600"
             >
-              نظام التسعير
+              إدارة الأغذية والمشروبات
             </button>
 
             <span>/</span>

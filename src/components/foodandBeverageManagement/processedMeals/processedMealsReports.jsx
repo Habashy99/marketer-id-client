@@ -20,7 +20,8 @@ const readResponse = async (url) => {
   const response = await sendHttpReq(url, "GET");
   if (response && typeof response.json === "function") {
     const data = await response.json();
-    if (!response.ok) throw new Error(data?.message || "حدث خطأ أثناء تحميل التقرير");
+    if (!response.ok)
+      throw new Error(data?.message || "حدث خطأ أثناء تحميل التقرير");
     return data;
   }
   if (response?.success === false || response?.ok === false) {
@@ -46,7 +47,9 @@ export default function ProcessedMealsReports() {
     setLoading(true);
     setError("");
     try {
-      const result = await readResponse(`processedMeals-reports?date=${encodeURIComponent(date)}`);
+      const result = await readResponse(
+        `processedMeals-reports?date=${encodeURIComponent(date)}`,
+      );
       setProducts(Array.isArray(result.products) ? result.products : []);
       setCategories(Array.isArray(result.categories) ? result.categories : []);
       setNewSellingPrices({});
@@ -119,14 +122,22 @@ export default function ProcessedMealsReports() {
     const term = search.trim().toLowerCase();
     if (!term) return products;
     return products.filter((product) =>
-      [product.name, product.barcode, product.itemean, product.productCode].some((value) =>
-        String(value || "").toLowerCase().includes(term),
+      [
+        product.name,
+        product.barcode,
+        product.itemean,
+        product.productCode,
+      ].some((value) =>
+        String(value || "")
+          .toLowerCase()
+          .includes(term),
       ),
     );
   }, [products, search]);
 
   const numericThreshold = Number(threshold);
-  const validThreshold = Number.isFinite(numericThreshold) && numericThreshold >= 0;
+  const validThreshold =
+    Number.isFinite(numericThreshold) && numericThreshold >= 0;
 
   // يعتمد لون الحالة على القيم المعروضة بعد التقريب لخانتين عشريتين.
   const getIncreaseStatus = (product) => {
@@ -144,7 +155,8 @@ export default function ProcessedMealsReports() {
       return "neutral";
     }
 
-    const roundedPreviousCost = Math.round((previousCost + Number.EPSILON) * 100) / 100;
+    const roundedPreviousCost =
+      Math.round((previousCost + Number.EPSILON) * 100) / 100;
     const roundedNewCost = Math.round((newCost + Number.EPSILON) * 100) / 100;
     if (roundedNewCost <= roundedPreviousCost) return "green";
 
@@ -191,7 +203,8 @@ export default function ProcessedMealsReports() {
       needsReview: products.filter(
         (item) =>
           item.increasePercent !== null &&
-          Number(item.increasePercent) >= (validThreshold ? numericThreshold : 10),
+          Number(item.increasePercent) >=
+            (validThreshold ? numericThreshold : 10),
       ).length,
       unavailable: products.filter((item) => item.newCost === null).length,
     }),
@@ -199,9 +212,10 @@ export default function ProcessedMealsReports() {
   );
 
   const sellingPriceCategories = useMemo(
-    () => categories.length
-      ? categories
-      : Object.keys(selectedProduct?.currentSellingPrices || {}),
+    () =>
+      categories.length
+        ? categories
+        : Object.keys(selectedProduct?.currentSellingPrices || {}),
     [categories, selectedProduct],
   );
 
@@ -211,40 +225,55 @@ export default function ProcessedMealsReports() {
       <main className="mx-auto max-w-[1800px] px-4 py-6 sm:px-6 lg:px-8">
         <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
           <div>
-            <p className="text-sm font-semibold text-orange-600">إدارة المنتجات المصنعة</p>
-            <h1 className="mt-1 text-2xl font-bold text-slate-800">تقارير تكاليف المنتجات المصنعة</h1>
+            <p className="text-sm font-semibold text-orange-600">
+              إدارة المنتجات المصنعة
+            </p>
+            <h1 className="mt-1 text-2xl font-bold text-slate-800">
+              تقارير تكاليف المنتجات المصنعة
+            </h1>
             <p className="mt-1 text-sm text-slate-500">
-              مقارنة التكلفة السابقة بالتكلفة المعاد حسابها من أسعار الخامات الحالية.
+              مقارنة التكلفة السابقة بالتكلفة المعاد حسابها من أسعار الخامات
+              الحالية.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => navigate(-1)}
-            className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 shadow-sm transition hover:bg-slate-100"
-          >
-            <span className="ml-2">←</span> عودة
-          </button>
+<button
+  type="button"
+  onClick={() =>
+    navigate("/foodandBeverageManagement/processedMeals")
+  }
+  className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 shadow-sm transition hover:bg-slate-100"
+>
+  <span className="ml-2">→</span> العودة لإدارة المنتجات المصنعة
+</button>
         </div>
 
         <section className="mb-5 grid grid-cols-1 gap-3 sm:grid-cols-3">
           <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
             <p className="text-sm text-slate-500">إجمالي المنتجات</p>
-            <p className="mt-1 text-2xl font-bold text-slate-800">{stats.count.toLocaleString("en-US")}</p>
+            <p className="mt-1 text-2xl font-bold text-slate-800">
+              {stats.count.toLocaleString("en-US")}
+            </p>
           </div>
           <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
             <p className="text-sm text-slate-500">منتجات وصلت لحد الزيادة</p>
-            <p className="mt-1 text-2xl font-bold text-red-600">{stats.needsReview.toLocaleString("en-US")}</p>
+            <p className="mt-1 text-2xl font-bold text-red-600">
+              {stats.needsReview.toLocaleString("en-US")}
+            </p>
           </div>
           <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
             <p className="text-sm text-slate-500">تكلفة غير مكتملة</p>
-            <p className="mt-1 text-2xl font-bold text-amber-600">{stats.unavailable.toLocaleString("en-US")}</p>
+            <p className="mt-1 text-2xl font-bold text-amber-600">
+              {stats.unavailable.toLocaleString("en-US")}
+            </p>
           </div>
         </section>
 
         <section className="mb-5 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
           <div className="grid grid-cols-1 items-end gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <label className="block">
-              <span className="mb-1.5 block text-sm font-semibold text-slate-700">تاريخ إعادة الحساب</span>
+              <span className="mb-1.5 block text-sm font-semibold text-slate-700">
+                تاريخ إعادة الحساب
+              </span>
               <input
                 type="date"
                 value={date}
@@ -253,7 +282,9 @@ export default function ProcessedMealsReports() {
               />
             </label>
             <label className="block">
-              <span className="mb-1.5 block text-sm font-semibold text-slate-700">حد الزيادة (%)</span>
+              <span className="mb-1.5 block text-sm font-semibold text-slate-700">
+                حد الزيادة (%)
+              </span>
               <input
                 type="number"
                 min="0"
@@ -264,7 +295,8 @@ export default function ProcessedMealsReports() {
               />
             </label>
             <div className="rounded-xl border border-orange-100 bg-orange-50 px-3 py-2.5 text-xs leading-6 text-orange-800">
-              اضغط على أي منتج لعرض تفاصيله وأسعار البيع الحالية وإدخال السعر المقترح.
+              اضغط على أي منتج لعرض تفاصيله وأسعار البيع الحالية وإدخال السعر
+              المقترح.
             </div>
             <div className="flex flex-wrap gap-2">
               <button
@@ -287,19 +319,31 @@ export default function ProcessedMealsReports() {
             </div>
           </div>
           <div className="mt-4 flex flex-wrap gap-4 border-t border-slate-100 pt-3 text-xs text-slate-600">
-            <span className="flex items-center gap-2"><i className="h-3 w-3 rounded bg-green-400" /> بدون زيادة</span>
-            <span className="flex items-center gap-2"><i className="h-3 w-3 rounded bg-yellow-300" /> زيادة أقل من الحد</span>
-            <span className="flex items-center gap-2"><i className="h-3 w-3 rounded bg-red-400" /> زيادة تساوي الحد أو تتجاوزه</span>
-            <span className="text-slate-400">التقرير للعرض فقط؛ لا يغيّر الوصفات أو التكلفة المحفوظة.</span>
+            <span className="flex items-center gap-2">
+              <i className="h-3 w-3 rounded bg-green-400" /> بدون زيادة
+            </span>
+            <span className="flex items-center gap-2">
+              <i className="h-3 w-3 rounded bg-yellow-300" /> زيادة أقل من الحد
+            </span>
+            <span className="flex items-center gap-2">
+              <i className="h-3 w-3 rounded bg-red-400" /> زيادة تساوي الحد أو
+              تتجاوزه
+            </span>
+            <span className="text-slate-400">
+              التقرير للعرض فقط؛ لا يغيّر الوصفات أو التكلفة المحفوظة.
+            </span>
           </div>
         </section>
 
         <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 p-4">
             <div>
-              <h2 className="font-bold text-slate-800">مقارنة تكاليف المنتجات</h2>
+              <h2 className="font-bold text-slate-800">
+                مقارنة تكاليف المنتجات
+              </h2>
               <p className="mt-1 text-xs text-slate-500">
-                اضغط على الصف لعرض التفاصيل. السعر المقترح يُستخدم في ملف Excel فقط ولا يتم حفظه.
+                اضغط على الصف لعرض التفاصيل. السعر المقترح يُستخدم في ملف Excel
+                فقط ولا يتم حفظه.
               </p>
             </div>
             <input
@@ -310,12 +354,20 @@ export default function ProcessedMealsReports() {
             />
           </div>
 
-          {error && <div className="m-4 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700">{error}</div>}
+          {error && (
+            <div className="m-4 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700">
+              {error}
+            </div>
+          )}
 
           {loading ? (
-            <div className="p-12 text-center text-sm text-slate-500">جاري حساب تكاليف الخامات وتحميل التقرير...</div>
+            <div className="p-12 text-center text-sm text-slate-500">
+              جاري حساب تكاليف الخامات وتحميل التقرير...
+            </div>
           ) : !filteredProducts.length ? (
-            <div className="p-12 text-center text-sm text-slate-500">لا توجد منتجات مطابقة للبحث.</div>
+            <div className="p-12 text-center text-sm text-slate-500">
+              لا توجد منتجات مطابقة للبحث.
+            </div>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full min-w-262.5 text-right text-sm">
@@ -323,10 +375,18 @@ export default function ProcessedMealsReports() {
                   <tr>
                     <th className="whitespace-nowrap px-4 py-3">المنتج</th>
                     <th className="whitespace-nowrap px-4 py-3">الباركود</th>
-                    <th className="whitespace-nowrap px-4 py-3">الكارتة (Itemean)</th>
-                    <th className="whitespace-nowrap px-4 py-3">التكلفة السابقة / كجم</th>
-                    <th className="whitespace-nowrap px-4 py-3">التكلفة الجديدة / كجم</th>
-                    <th className="whitespace-nowrap px-4 py-3">نسبة الزيادة</th>
+                    <th className="whitespace-nowrap px-4 py-3">
+                      الكارتة (Itemean)
+                    </th>
+                    <th className="whitespace-nowrap px-4 py-3">
+                      التكلفة السابقة / كجم
+                    </th>
+                    <th className="whitespace-nowrap px-4 py-3">
+                      التكلفة الجديدة / كجم
+                    </th>
+                    <th className="whitespace-nowrap px-4 py-3">
+                      نسبة الزيادة
+                    </th>
                     <th className="whitespace-nowrap px-4 py-3">الحالة</th>
                     <th className="whitespace-nowrap px-4 py-3">التفاصيل</th>
                   </tr>
@@ -350,37 +410,55 @@ export default function ProcessedMealsReports() {
                         title="اضغط لعرض تفاصيل المنتج"
                       >
                         <td className="max-w-72 px-4 py-3">
-                          <div className="font-semibold text-slate-800">{product.name}</div>
-                          <div className="mt-1 text-xs text-slate-500">كود: {product.productCode || "—"}</div>
+                          <div className="font-semibold text-slate-800">
+                            {product.name}
+                          </div>
+                          <div className="mt-1 text-xs text-slate-500">
+                            كود: {product.productCode || "—"}
+                          </div>
                         </td>
-                        <td className="whitespace-nowrap px-4 py-3 font-mono text-xs text-slate-600">{product.barcode || "—"}</td>
-                        <td className="whitespace-nowrap px-4 py-3 font-mono text-xs text-slate-600">{product.itemean || "—"}</td>
-                        <td className="whitespace-nowrap px-4 py-3 font-semibold tabular-nums text-slate-700">{money(product.previousCost)}</td>
-                        <td className="whitespace-nowrap px-4 py-3 font-bold tabular-nums text-slate-900">{money(product.newCost)}</td>
+                        <td className="whitespace-nowrap px-4 py-3 font-mono text-xs text-slate-600">
+                          {product.barcode || "—"}
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-3 font-mono text-xs text-slate-600">
+                          {product.itemean || "—"}
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-3 font-semibold tabular-nums text-slate-700">
+                          {money(product.previousCost)}
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-3 font-bold tabular-nums text-slate-900">
+                          {money(product.newCost)}
+                        </td>
                         <td className="whitespace-nowrap px-4 py-3">
                           {increase === null || increase === undefined ? (
                             <span className="text-slate-400">غير متاح</span>
                           ) : (
-                            <span className={`font-bold tabular-nums ${getIncreaseTextStyle(product)}`}>
+                            <span
+                              className={`font-bold tabular-nums ${getIncreaseTextStyle(product)}`}
+                            >
                               {Number(increase).toFixed(2)}%
                             </span>
                           )}
                         </td>
                         <td className="whitespace-nowrap px-4 py-3">
-                          <span className={`inline-flex rounded-full px-2.5 py-1 text-xs font-bold ${
-                            getIncreaseStatus(product) === "green"
-                              ? "bg-green-100 text-green-700"
-                              : getIncreaseStatus(product) === "yellow"
-                                ? "bg-amber-100 text-amber-700"
-                                : getIncreaseStatus(product) === "red"
-                                  ? "bg-red-100 text-red-700"
-                                  : "bg-slate-200 text-slate-600"
-                          }`}>
+                          <span
+                            className={`inline-flex rounded-full px-2.5 py-1 text-xs font-bold ${
+                              getIncreaseStatus(product) === "green"
+                                ? "bg-green-100 text-green-700"
+                                : getIncreaseStatus(product) === "yellow"
+                                  ? "bg-amber-100 text-amber-700"
+                                  : getIncreaseStatus(product) === "red"
+                                    ? "bg-red-100 text-red-700"
+                                    : "bg-slate-200 text-slate-600"
+                            }`}
+                          >
                             {getStatusLabel(product)}
                           </span>
                         </td>
                         <td className="whitespace-nowrap px-4 py-3 text-orange-700">
-                          <span className="inline-flex items-center gap-1 font-semibold">عرض التفاصيل <span aria-hidden="true">←</span></span>
+                          <span className="inline-flex items-center gap-1 font-semibold">
+                            عرض التفاصيل <span aria-hidden="true">←</span>
+                          </span>
                         </td>
                       </tr>
                     );
@@ -410,11 +488,18 @@ export default function ProcessedMealsReports() {
           >
             <div className="sticky top-0 z-10 flex items-start justify-between gap-4 border-b border-slate-100 bg-white/95 p-5 backdrop-blur sm:p-6">
               <div className="min-w-0">
-                <p className="text-xs font-bold text-orange-600">تفاصيل المنتج</p>
-                <h2 id="product-details-title" className="mt-1 truncate text-xl font-bold text-slate-900 sm:text-2xl">
+                <p className="text-xs font-bold text-orange-600">
+                  تفاصيل المنتج
+                </p>
+                <h2
+                  id="product-details-title"
+                  className="mt-1 truncate text-xl font-bold text-slate-900 sm:text-2xl"
+                >
                   {selectedProduct.name}
                 </h2>
-                <p className="mt-1 text-xs text-slate-500">كود المنتج: {selectedProduct.productCode || "—"}</p>
+                <p className="mt-1 text-xs text-slate-500">
+                  كود المنتج: {selectedProduct.productCode || "—"}
+                </p>
               </div>
               <button
                 type="button"
@@ -430,59 +515,93 @@ export default function ProcessedMealsReports() {
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
                   <p className="text-xs text-slate-500">الباركود</p>
-                  <p className="mt-1 font-mono text-sm font-semibold text-slate-800">{selectedProduct.barcode || "—"}</p>
+                  <p className="mt-1 font-mono text-sm font-semibold text-slate-800">
+                    {selectedProduct.barcode || "—"}
+                  </p>
                 </div>
                 <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
                   <p className="text-xs text-slate-500">الكارتة (Itemean)</p>
-                  <p className="mt-1 font-mono text-sm font-semibold text-slate-800">{selectedProduct.itemean || "—"}</p>
+                  <p className="mt-1 font-mono text-sm font-semibold text-slate-800">
+                    {selectedProduct.itemean || "—"}
+                  </p>
                 </div>
               </div>
 
               <div>
-                <h3 className="mb-3 text-sm font-bold text-slate-800">مقارنة التكلفة لكل كجم</h3>
+                <h3 className="mb-3 text-sm font-bold text-slate-800">
+                  مقارنة التكلفة لكل كجم
+                </h3>
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                   <div className="rounded-2xl border border-slate-200 p-4">
                     <p className="text-xs text-slate-500">التكلفة السابقة</p>
-                    <p className="mt-2 text-xl font-bold tabular-nums text-slate-700">{money(selectedProduct.previousCost)} <span className="text-xs font-medium">جنيه</span></p>
+                    <p className="mt-2 text-xl font-bold tabular-nums text-slate-700">
+                      {money(selectedProduct.previousCost)}{" "}
+                      <span className="text-xs font-medium">جنيه</span>
+                    </p>
                   </div>
                   <div className="rounded-2xl border border-orange-200 bg-orange-50 p-4">
                     <p className="text-xs text-orange-700">التكلفة الجديدة</p>
-                    <p className="mt-2 text-xl font-bold tabular-nums text-orange-800">{money(selectedProduct.newCost)} <span className="text-xs font-medium">جنيه</span></p>
+                    <p className="mt-2 text-xl font-bold tabular-nums text-orange-800">
+                      {money(selectedProduct.newCost)}{" "}
+                      <span className="text-xs font-medium">جنيه</span>
+                    </p>
                   </div>
                   <div className="rounded-2xl border border-slate-200 p-4">
                     <p className="text-xs text-slate-500">نسبة الزيادة</p>
-                    <p className={`mt-2 text-xl font-bold tabular-nums ${getIncreaseTextStyle(selectedProduct)}`}>
-                      {selectedProduct.increasePercent === null || selectedProduct.increasePercent === undefined
+                    <p
+                      className={`mt-2 text-xl font-bold tabular-nums ${getIncreaseTextStyle(selectedProduct)}`}
+                    >
+                      {selectedProduct.increasePercent === null ||
+                      selectedProduct.increasePercent === undefined
                         ? "غير متاح"
                         : `${Number(selectedProduct.increasePercent).toFixed(2)}%`}
                     </p>
-                    <p className="mt-1 text-xs text-slate-500">{getStatusLabel(selectedProduct)}</p>
+                    <p className="mt-1 text-xs text-slate-500">
+                      {getStatusLabel(selectedProduct)}
+                    </p>
                   </div>
                 </div>
               </div>
 
               <div>
                 <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                  <h3 className="text-sm font-bold text-slate-800">أسعار البيع الحالية حسب الفئة</h3>
+                  <h3 className="text-sm font-bold text-slate-800">
+                    أسعار البيع الحالية حسب الفئة
+                  </h3>
                   <span className="text-xs text-slate-400">للاطلاع فقط</span>
                 </div>
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
-                  {sellingPriceCategories.length ? sellingPriceCategories.map((region) => (
-                    <div key={region} className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3">
-                      <span className="text-sm text-slate-600">{region}</span>
-                      <span className="font-bold tabular-nums text-slate-800">{money(selectedProduct.currentSellingPrices?.[region])} ج</span>
-                    </div>
-                  )) : (
-                    <p className="col-span-full rounded-xl bg-slate-50 p-4 text-sm text-slate-500">لا توجد أسعار بيع حالية متاحة لهذا المنتج.</p>
+                  {sellingPriceCategories.length ? (
+                    sellingPriceCategories.map((region) => (
+                      <div
+                        key={region}
+                        className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3"
+                      >
+                        <span className="text-sm text-slate-600">{region}</span>
+                        <span className="font-bold tabular-nums text-slate-800">
+                          {money(
+                            selectedProduct.currentSellingPrices?.[region],
+                          )}{" "}
+                          ج
+                        </span>
+                      </div>
+                    ))
+                  ) : (
+                    <p className="col-span-full rounded-xl bg-slate-50 p-4 text-sm text-slate-500">
+                      لا توجد أسعار بيع حالية متاحة لهذا المنتج.
+                    </p>
                   )}
                 </div>
               </div>
 
               <div className="rounded-2xl border border-orange-200 bg-orange-50/70 p-4 sm:p-5">
                 <label className="block">
-                  <span className="text-sm font-bold text-slate-800">سعر البيع الجديد المقترح</span>
+                  <span className="text-sm font-bold text-slate-800">
+                    سعر البيع الجديد المقترح
+                  </span>
                   <span className="mt-1 block text-xs text-slate-500">
-                    أدخل السعر الذي تريد إظهاره في تقرير Excel. لن يتم حفظه في قاعدة البيانات.
+                    أدخل السعر الذي تريد إظهاره في تقرير Excel. لن يتم حفظه في
+                    قاعدة البيانات.
                   </span>
                   <div className="mt-3 flex flex-wrap items-center gap-2">
                     <input
@@ -499,7 +618,9 @@ export default function ProcessedMealsReports() {
                       placeholder="أدخل السعر المقترح"
                       className="w-full max-w-xs rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm outline-none transition focus:border-orange-500 focus:ring-2 focus:ring-orange-100"
                     />
-                    <span className="text-sm font-semibold text-slate-500">جنيه</span>
+                    <span className="text-sm font-semibold text-slate-500">
+                      جنيه
+                    </span>
                   </div>
                 </label>
               </div>
@@ -507,11 +628,15 @@ export default function ProcessedMealsReports() {
               {selectedProduct.missingIngredients?.length > 0 && (
                 <div className="rounded-2xl border border-red-200 bg-red-50 p-4">
                   <h3 className="text-sm font-bold text-red-800">
-                    مكونات لم تُحسب ({selectedProduct.missingIngredients.length})
+                    مكونات لم تُحسب ({selectedProduct.missingIngredients.length}
+                    )
                   </h3>
                   <ul className="mt-2 space-y-2 text-sm text-red-700">
                     {selectedProduct.missingIngredients.map((item, index) => (
-                      <li key={`${item.name}-${index}`} className="rounded-lg bg-white/70 px-3 py-2">
+                      <li
+                        key={`${item.name}-${index}`}
+                        className="rounded-lg bg-white/70 px-3 py-2"
+                      >
                         <span className="font-semibold">{item.name}</span>
                         <span className="text-red-600"> — {item.reason}</span>
                       </li>
@@ -522,7 +647,10 @@ export default function ProcessedMealsReports() {
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 bg-slate-50 px-5 py-4 sm:px-6">
-              <p className="text-xs text-slate-500">السعر المقترح سيظل موجودًا عند إغلاق التفاصيل، وسيُرسل مع تصدير Excel.</p>
+              <p className="text-xs text-slate-500">
+                السعر المقترح سيظل موجودًا عند إغلاق التفاصيل، وسيُرسل مع تصدير
+                Excel.
+              </p>
               <button
                 type="button"
                 onClick={() => setSelectedProduct(null)}
