@@ -224,17 +224,11 @@ function normalizePersonRecord(person) {
 
   return {
     ...person,
-
     id: person.id,
-
     record_type: "person",
-
     security_status: securitySituation,
-
     security_situation: securitySituation,
-
     incidents: Array.isArray(person.incidents) ? person.incidents : [],
-
     permits: Array.isArray(person.permits) ? person.permits : [],
   };
 }
@@ -541,6 +535,10 @@ export default function SecurityManagement() {
   const [loadingEditTargets, setLoadingEditTargets] = useState(false);
   const [editTargetsError, setEditTargetsError] = useState("");
 
+  // New records can be added only while the person record is selected.
+  const [addIncidentEnabled, setAddIncidentEnabled] = useState(false);
+  const [addPermitEnabled, setAddPermitEnabled] = useState(false);
+
   /* Details Modal */
 
   const [detailsModalOpen, setDetailsModalOpen] = useState(false);
@@ -569,8 +567,12 @@ export default function SecurityManagement() {
   const editingPerson = Boolean(editingRecord && isPersonOnly(editingRecord));
 
   const showPersonFields = !editingRecord || editingPerson;
-  const showIncidentFields = !editingRecord || editingIncident;
-  const showPermitFields = !editingRecord || editingPermit;
+
+  const showIncidentFields =
+    !editingRecord || editingIncident || (editingPerson && addIncidentEnabled);
+
+  const showPermitFields =
+    !editingRecord || editingPermit || (editingPerson && addPermitEnabled);
 
   /* ------------------------------------------------------------------------ */
   /* Branch Options                                                           */
@@ -976,6 +978,9 @@ export default function SecurityManagement() {
     setLoadingEditTargets(false);
     setEditTargetsError("");
 
+    setAddIncidentEnabled(false);
+    setAddPermitEnabled(false);
+
     setForm({
       ...EMPTY_FORM,
       job: "عميل",
@@ -1031,6 +1036,10 @@ export default function SecurityManagement() {
     setSelectedEditKey(getRecordKey(target));
     setForm(buildFormFromRecord(target));
     setFormError("");
+
+    // Adding new records is available only when the person itself is selected.
+    setAddIncidentEnabled(false);
+    setAddPermitEnabled(false);
   }
 
   function handleEditTargetChange(event) {
@@ -1045,6 +1054,38 @@ export default function SecurityManagement() {
     }
   }
 
+  /* ------------------------------------------------------------------------ */
+  /* Add New Incident / Permit                                                */
+  /* ------------------------------------------------------------------------ */
+
+  async function addIncidentToPerson(personId) {
+    if (!personId) {
+      throw new Error("معرّف الشخص غير موجود لإضافة الواقعة.");
+    }
+
+    await requestData(
+      `security/${encodeURIComponent(personId)}/incidents`,
+      "POST",
+      buildIncidentPayload(),
+    );
+  }
+
+  async function addPermitToPerson(personId) {
+    if (!personId) {
+      throw new Error("معرّف الشخص غير موجود لإضافة التصريح.");
+    }
+
+    await requestData(
+      `security/${encodeURIComponent(personId)}/permits`,
+      "POST",
+      buildPermitPayload(),
+    );
+  }
+
+  /* ------------------------------------------------------------------------ */
+  /* Open Edit Modal                                                          */
+  /* ------------------------------------------------------------------------ */
+
   async function openEditModal(item) {
     if (!canEditSecurity) return;
 
@@ -1052,6 +1093,9 @@ export default function SecurityManagement() {
     setSuccess("");
     setFormError("");
     setEditTargetsError("");
+
+    setAddIncidentEnabled(false);
+    setAddPermitEnabled(false);
 
     setEditingRecord(item);
     setForm(buildFormFromRecord(item));
@@ -1108,6 +1152,9 @@ export default function SecurityManagement() {
     setForm({ ...EMPTY_FORM });
     setFormError("");
     setEditTargetsError("");
+
+    setAddIncidentEnabled(false);
+    setAddPermitEnabled(false);
   }
 
   /* ------------------------------------------------------------------------ */
@@ -1137,6 +1184,37 @@ export default function SecurityManagement() {
         [nameFields[name]]: label,
       }),
     }));
+  }
+
+  function handleAddIncidentToggle(event) {
+    const checked = event.target.checked;
+
+    setAddIncidentEnabled(checked);
+
+    if (checked) {
+      setForm((previous) => ({
+        ...previous,
+        incident_branch: "",
+        incident_branch_name: "",
+        stolen_goods: "",
+        value_of_stolen_goods: "",
+        incident_date: "",
+      }));
+    }
+  }
+
+  function handleAddPermitToggle(event) {
+    const checked = event.target.checked;
+
+    setAddPermitEnabled(checked);
+
+    if (checked) {
+      setForm((previous) => ({
+        ...previous,
+        permit_number: "",
+        permit_issue_date: "",
+      }));
+    }
   }
 
   /* ------------------------------------------------------------------------ */
@@ -1313,19 +1391,15 @@ export default function SecurityManagement() {
   }
 
   async function updatePerson() {
-    if (!editingRecord.national_id_number) {
-      throw new Error("الرقم القومي للشخص غير موجود.");
+    if (!editingRecord?.id) {
+      throw new Error("معرّف سجل الشخص غير موجود.");
     }
 
-    const nationalId = encodeURIComponent(editingRecord.national_id_number);
-
     await requestData(
-      `security/national-id/${nationalId}`,
+      `security/${encodeURIComponent(editingRecord.id)}`,
       "PUT",
       buildPersonPayload(),
     );
-
-    setSuccess("تم تعديل بيانات الشخص بنجاح.");
   }
 
   /* ------------------------------------------------------------------------ */
@@ -1376,7 +1450,10 @@ export default function SecurityManagement() {
     } else if (editingPermit) {
       validationError = validatePermitForm();
     } else if (editingPerson) {
-      validationError = validatePersonForm();
+      validationError =
+        validatePersonForm() ||
+        (addIncidentEnabled ? validateIncidentForm() : "") ||
+        (addPermitEnabled ? validatePermitForm() : "");
     } else {
       validationError =
         validatePersonForm() ||
@@ -1393,11 +1470,38 @@ export default function SecurityManagement() {
 
     try {
       if (editingIncident) {
+        // Update an existing incident only.
         await updateIncident();
+
       } else if (editingPermit) {
+        // Update an existing permit only.
         await updatePermit();
+
       } else if (editingPerson) {
+        // The selected record is the person.
+        // Use its ID for all new related records, not an incident/permit ID.
+        const personId = editingRecord.id;
+
         await updatePerson();
+
+        const addedItems = [];
+
+        if (addIncidentEnabled) {
+          await addIncidentToPerson(personId);
+          addedItems.push("الواقعة");
+        }
+
+        if (addPermitEnabled) {
+          await addPermitToPerson(personId);
+          addedItems.push("التصريح");
+        }
+
+        setSuccess(
+          addedItems.length
+            ? `تم تعديل بيانات الشخص وإضافة ${addedItems.join(" و")} بنجاح.`
+            : "تم تعديل بيانات الشخص بنجاح.",
+        );
+
       } else {
         await createSecurityRecord();
       }
@@ -1409,6 +1513,9 @@ export default function SecurityManagement() {
       setEditTargets([]);
       setSelectedEditKey("");
       setForm({ ...EMPTY_FORM });
+
+      setAddIncidentEnabled(false);
+      setAddPermitEnabled(false);
 
       if (wasCreating && page !== 1) {
         setPage(1);
@@ -1596,9 +1703,7 @@ export default function SecurityManagement() {
 
         <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h1 className="text-2xl font-bold text-orange-700">
-              إدارة الأمن
-            </h1>
+            <h1 className="text-2xl font-bold text-orange-700">إدارة الأمن</h1>
 
             <p className="mt-1 text-sm text-gray-500">
               إدارة ومتابعة بيانات الأشخاص والوقائع والتصاريح والمواقف الأمنية
@@ -1820,10 +1925,7 @@ export default function SecurityManagement() {
               <tbody className="divide-y divide-gray-100">
                 {loading ? (
                   <tr>
-                    <td
-                      colSpan={7}
-                      className="py-12 text-center text-gray-500"
-                    >
+                    <td colSpan={7} className="py-12 text-center text-gray-500">
                       <div className="flex flex-col items-center gap-3">
                         <span className="h-8 w-8 animate-spin rounded-full border-4 border-orange-200 border-t-orange-600" />
                         جاري تحميل السجلات...
@@ -1832,10 +1934,7 @@ export default function SecurityManagement() {
                   </tr>
                 ) : rows.length === 0 ? (
                   <tr>
-                    <td
-                      colSpan={7}
-                      className="py-12 text-center text-gray-500"
-                    >
+                    <td colSpan={7} className="py-12 text-center text-gray-500">
                       لا توجد سجلات مطابقة.
                     </td>
                   </tr>
@@ -1849,10 +1948,7 @@ export default function SecurityManagement() {
                         key={recordKey}
                         onClick={() => openDetailsModal(item)}
                         onKeyDown={(event) => {
-                          if (
-                            event.key === "Enter" ||
-                            event.key === " "
-                          ) {
+                          if (event.key === "Enter" || event.key === " ") {
                             event.preventDefault();
                             openDetailsModal(item);
                           }
@@ -2200,7 +2296,10 @@ export default function SecurityManagement() {
                       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
                         <DetailItem
                           label="فرع الواقعة"
-                          value={getIncidentBranches(detailsRecord, branchOptions)}
+                          value={getIncidentBranches(
+                            detailsRecord,
+                            branchOptions,
+                          )}
                         />
 
                         <DetailItem
@@ -2243,9 +2342,7 @@ export default function SecurityManagement() {
 
               <section className="mb-5 overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-100 bg-blue-50/70 px-5 py-3">
-                  <h3 className="font-bold text-blue-800">
-                    التصاريح
-                  </h3>
+                  <h3 className="font-bold text-blue-800">التصاريح</h3>
 
                   <span className="rounded-full bg-blue-100 px-3 py-1 text-xs font-bold text-blue-700">
                     {getPersonPermits(detailsRecord).length ||
@@ -2783,6 +2880,45 @@ export default function SecurityManagement() {
                 </div>
               )}
 
+              {/* Add New Records Options */}
+
+              {editingPerson && (
+                <div className="mb-5 rounded-xl border border-orange-200 bg-orange-50/60 p-4">
+                  <h3 className="mb-3 font-bold text-orange-800">
+                    إضافة سجلات جديدة للشخص
+                  </h3>
+
+                  <p className="mb-3 text-xs leading-6 text-gray-600">
+                    اختر السجلات التي تريد إضافتها. سيتم ربطها بالشخص الحالي
+                    مباشرة، دون إنشاء شخص جديد.
+                  </p>
+
+                  <div className="flex flex-wrap gap-5">
+                    <label className="flex cursor-pointer items-center gap-2 text-sm font-semibold text-red-700">
+                      <input
+                        type="checkbox"
+                        checked={addIncidentEnabled}
+                        onChange={handleAddIncidentToggle}
+                        disabled={saving}
+                        className="h-4 w-4 accent-red-600"
+                      />
+                      إضافة واقعة جديدة
+                    </label>
+
+                    <label className="flex cursor-pointer items-center gap-2 text-sm font-semibold text-blue-700">
+                      <input
+                        type="checkbox"
+                        checked={addPermitEnabled}
+                        onChange={handleAddPermitToggle}
+                        disabled={saving}
+                        className="h-4 w-4 accent-blue-600"
+                      />
+                      إضافة تصريح جديد
+                    </label>
+                  </div>
+                </div>
+              )}
+
               <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
                 {/* Person Fields */}
 
@@ -2806,14 +2942,8 @@ export default function SecurityManagement() {
                         maxLength={14}
                         inputMode="numeric"
                         placeholder="14 رقم"
-                        className="form-input disabled:bg-gray-100 disabled:text-gray-500"
+                        className="form-input"
                       />
-
-                      {editingRecord && (
-                        <p className="mt-1 text-xs text-gray-500">
-                          لا يمكن تغيير الرقم القومي أثناء التعديل.
-                        </p>
-                      )}
                     </FormField>
 
                     <FormField label="رقم قومي الضامن">
@@ -2903,7 +3033,8 @@ export default function SecurityManagement() {
                         className={`form-input font-semibold ${
                           getNormalizedStatus(form.security_status) === "بلوك"
                             ? "border-red-300 bg-red-50 text-red-700"
-                            : getNormalizedStatus(form.security_status) === "سليم"
+                            : getNormalizedStatus(form.security_status) ===
+                                "سليم"
                               ? "border-green-300 bg-green-50 text-green-700"
                               : getNormalizedStatus(form.security_status) ===
                                   "تحت المراجعة"
@@ -2949,7 +3080,9 @@ export default function SecurityManagement() {
                     <div className="md:col-span-2 lg:col-span-3">
                       <div className="mb-1 border-b border-red-100 pb-2">
                         <h3 className="font-bold text-red-700">
-                          بيانات الواقعة والبضاعة المسروقة
+                          {editingPerson && addIncidentEnabled
+                            ? "بيانات الواقعة الجديدة"
+                            : "بيانات الواقعة والبضاعة المسروقة"}
                         </h3>
 
                         <p className="mt-1 text-xs text-gray-500">
@@ -2970,7 +3103,7 @@ export default function SecurityManagement() {
                           )
                         }
                         placeholder="اختر فرع الواقعة"
-                        isDisabled={optionsLoading}
+                        isDisabled={optionsLoading || saving}
                         isClearable
                       />
                     </FormField>
@@ -3001,7 +3134,7 @@ export default function SecurityManagement() {
                       />
                     </FormField>
 
-                    <FormField label="تاريخ الواقعة">
+                    <FormField label="تاريخ الواقعة" required>
                       <input
                         name="incident_date"
                         type="date"
@@ -3020,7 +3153,9 @@ export default function SecurityManagement() {
                     <div className="md:col-span-2 lg:col-span-3">
                       <div className="mb-1 mt-3 border-b border-blue-100 pb-2">
                         <h3 className="font-bold text-blue-700">
-                          بيانات التصريح
+                          {editingPerson && addPermitEnabled
+                            ? "بيانات التصريح الجديد"
+                            : "بيانات التصريح"}
                         </h3>
 
                         <p className="mt-1 text-xs text-gray-500">
@@ -3029,7 +3164,7 @@ export default function SecurityManagement() {
                       </div>
                     </div>
 
-                    <FormField label="رقم التصريح">
+                    <FormField label="رقم التصريح" required>
                       <input
                         name="permit_number"
                         value={form.permit_number}
@@ -3039,7 +3174,7 @@ export default function SecurityManagement() {
                       />
                     </FormField>
 
-                    <FormField label="تاريخ إصدار التصريح">
+                    <FormField label="تاريخ إصدار التصريح" required>
                       <input
                         name="permit_issue_date"
                         type="date"
@@ -3087,7 +3222,9 @@ export default function SecurityManagement() {
                   {saving
                     ? "جاري الحفظ..."
                     : editingRecord
-                      ? "حفظ التعديلات"
+                      ? addIncidentEnabled || addPermitEnabled
+                        ? "حفظ التعديلات والإضافات"
+                        : "حفظ التعديلات"
                       : "إضافة العميل"}
                 </button>
               </div>
@@ -3163,7 +3300,13 @@ function FormField({ label, required = false, children }) {
   );
 }
 
-function DetailItem({ label, value, mono = false, multiline = false, prominent = false }) {
+function DetailItem({
+  label,
+  value,
+  mono = false,
+  multiline = false,
+  prominent = false,
+}) {
   const displayValue =
     value === null || value === undefined || String(value).trim() === ""
       ? "-"
