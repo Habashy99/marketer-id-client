@@ -562,6 +562,9 @@ function processedMealsManufacturingCost() {
   const [isExportingExchangeCost, setIsExportingExchangeCost] = useState(false);
   const [packagingCostPerKg, setPackagingCostPerKg] = useState("0");
   const [hasPackagingCost, setHasPackagingCost] = useState(false);
+  const [manufacturingType, setManufacturingType] = useState("pizza");
+  const [serviceAmount, setServiceAmount] = useState("0");
+  const [taxPercentage, setTaxPercentage] = useState("0");
 
   const [ingredientDraft, setIngredientDraft] = useState({
     ...createEmptyIngredientDraft(),
@@ -1925,6 +1928,9 @@ function processedMealsManufacturingCost() {
     setCostDate(getTodayDate());
     setPackagingCostPerKg("0");
     setHasPackagingCost(false);
+    setManufacturingType("pizza");
+    setServiceAmount("0");
+    setTaxPercentage("0");
     resetIngredientDraft();
   };
 
@@ -2259,6 +2265,9 @@ function processedMealsManufacturingCost() {
         "ابحث عن المنتج بكود الميزان أولاً حتى يتم جلب بياناته من Retail",
       );
     if (!costDate) return alert("حدد تاريخ التكلفة");
+    if (!manufacturingType.trim()) return alert("أدخل نوع التصنيع");
+    if (!Number.isFinite(Number(serviceAmount)) || Number(serviceAmount) < 0) return alert("أدخل مبلغ خدمة صحيحًا");
+    if (!Number.isFinite(Number(taxPercentage)) || Number(taxPercentage) < 0) return alert("أدخل نسبة ضريبة صحيحة");
     if (!ingredients.length) return alert("أضف مكونًا واحدًا على الأقل");
     if (totalCost <= 0) return alert("تأكد من وجود تكلفة صحيحة للمنتج");
 
@@ -2271,6 +2280,9 @@ function processedMealsManufacturingCost() {
         itemean: manufacturedItemean.trim(),
         costDate,
         packagingCostPerKg: activePackagingCostPerKg,
+        manufacturingType: manufacturingType.trim(),
+        serviceAmount: Number(serviceAmount || 0),
+        taxPercentage: Number(taxPercentage || 0),
       },
       [...ingredients],
     );
@@ -2320,6 +2332,9 @@ function processedMealsManufacturingCost() {
     setIngredients((product.ingredients || []).map((item) => ({ ...item })));
     setPackagingCostPerKg(String(product.packagingCostPerKg ?? 0));
     setHasPackagingCost(Number(product.packagingCostPerKg ?? 0) > 0);
+    setManufacturingType(String(product.manufacturingType || "pizza"));
+    setServiceAmount(String(product.serviceAmount ?? 0));
+    setTaxPercentage(String(product.taxPercentage ?? 0));
 
     setCostDate(product.costDate || getTodayDate());
 
@@ -2366,6 +2381,9 @@ function processedMealsManufacturingCost() {
       {
         ...selectedProduct,
         packagingCostPerKg: parsedPackagingCost,
+        manufacturingType: selectedProduct.manufacturingType || manufacturingType || "pizza",
+        serviceAmount: Number(selectedProduct.serviceAmount ?? serviceAmount ?? 0),
+        taxPercentage: Number(selectedProduct.taxPercentage ?? taxPercentage ?? 0),
       },
       updatedIngredients,
     );
@@ -2839,6 +2857,21 @@ function processedMealsManufacturingCost() {
                     className={inputClass}
                     required
                   />
+                </div>
+              </div>
+
+              <div className="mb-7 grid grid-cols-1 gap-4 md:grid-cols-3">
+                <div>
+                  <label className="mb-2 block text-sm font-bold text-slate-700">نوع التصنيع</label>
+                  <input type="text" value={manufacturingType} onChange={(event) => setManufacturingType(event.target.value)} placeholder="اكتب نوع التصنيع..." className={inputClass} required />
+                </div>
+                <div>
+                  <label className="mb-2 block text-sm font-bold text-slate-700">مبلغ الخدمة (جنيه)</label>
+                  <input type="number" min="0" step="0.01" value={serviceAmount} onChange={(event) => setServiceAmount(event.target.value)} className={inputClass} />
+                </div>
+                <div>
+                  <label className="mb-2 block text-sm font-bold text-slate-700">نسبة الضريبة (%)</label>
+                  <input type="number" min="0" step="0.01" value={taxPercentage} onChange={(event) => setTaxPercentage(event.target.value)} className={inputClass} />
                 </div>
               </div>
 
