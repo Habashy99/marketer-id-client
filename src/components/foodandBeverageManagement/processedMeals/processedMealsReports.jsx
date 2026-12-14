@@ -1,3 +1,4 @@
+
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import Header from "../../header.jsx";
@@ -18,20 +19,27 @@ const money = (value) =>
 
 const readResponse = async (url) => {
   const response = await sendHttpReq(url, "GET");
+
   if (response && typeof response.json === "function") {
     const data = await response.json();
-    if (!response.ok)
+
+    if (!response.ok) {
       throw new Error(data?.message || "حدث خطأ أثناء تحميل التقرير");
+    }
+
     return data;
   }
+
   if (response?.success === false || response?.ok === false) {
     throw new Error(response.message || "حدث خطأ أثناء تحميل التقرير");
   }
+
   return response || {};
 };
 
 export default function ProcessedMealsReports() {
   const navigate = useNavigate();
+
   const [date, setDate] = useState(today());
   const [threshold, setThreshold] = useState("10");
   const [search, setSearch] = useState("");
@@ -46,10 +54,12 @@ export default function ProcessedMealsReports() {
   const loadReport = useCallback(async () => {
     setLoading(true);
     setError("");
+
     try {
       const result = await readResponse(
-        `processedMeals-reports?date=${encodeURIComponent(date)}`,
+        `processedMeals-reports?date=${encodeURIComponent(date)}`
       );
+
       setProducts(Array.isArray(result.products) ? result.products : []);
       setCategories(Array.isArray(result.categories) ? result.categories : []);
       setNewSellingPrices({});
@@ -68,6 +78,7 @@ export default function ProcessedMealsReports() {
     try {
       // نستخدم fetch مباشرةً هنا حتى نستطيع قراءة ملف Excel كـ Blob.
       const API_BASE_URL = "http://127.0.0.1:3000";
+
       const exportUrl =
         `${API_BASE_URL}/processedMeals-reports/export` +
         `?date=${encodeURIComponent(date)}` +
@@ -82,6 +93,7 @@ export default function ProcessedMealsReports() {
       if (!response.ok) {
         const contentType = response.headers.get("content-type") || "";
         let message = "تعذر إنشاء ملف Excel";
+
         try {
           if (contentType.includes("application/json")) {
             const errorData = await response.json();
@@ -93,19 +105,26 @@ export default function ProcessedMealsReports() {
         } catch {
           // استخدم الرسالة الافتراضية إذا تعذرت قراءة تفاصيل الخطأ.
         }
+
         throw new Error(message);
       }
 
       const blob = await response.blob();
-      if (!blob.size) throw new Error("السيرفر أرجع ملف Excel فارغًا");
+
+      if (!blob.size) {
+        throw new Error("السيرفر أرجع ملف Excel فارغًا");
+      }
 
       const objectUrl = window.URL.createObjectURL(blob);
       const link = document.createElement("a");
+
       link.href = objectUrl;
       link.download = `processedMeals-Cost-Report-${date}.xlsx`;
+
       document.body.appendChild(link);
       link.click();
       link.remove();
+
       window.URL.revokeObjectURL(objectUrl);
     } catch (exportError) {
       setError(exportError.message || "حدث خطأ أثناء تصدير التقرير");
@@ -120,7 +139,9 @@ export default function ProcessedMealsReports() {
 
   const filteredProducts = useMemo(() => {
     const term = search.trim().toLowerCase();
+
     if (!term) return products;
+
     return products.filter((product) =>
       [
         product.name,
@@ -130,12 +151,13 @@ export default function ProcessedMealsReports() {
       ].some((value) =>
         String(value || "")
           .toLowerCase()
-          .includes(term),
-      ),
+          .includes(term)
+      )
     );
   }, [products, search]);
 
   const numericThreshold = Number(threshold);
+
   const validThreshold =
     Number.isFinite(numericThreshold) && numericThreshold >= 0;
 
@@ -157,10 +179,16 @@ export default function ProcessedMealsReports() {
 
     const roundedPreviousCost =
       Math.round((previousCost + Number.EPSILON) * 100) / 100;
-    const roundedNewCost = Math.round((newCost + Number.EPSILON) * 100) / 100;
-    if (roundedNewCost <= roundedPreviousCost) return "green";
+
+    const roundedNewCost =
+      Math.round((newCost + Number.EPSILON) * 100) / 100;
+
+    if (roundedNewCost <= roundedPreviousCost) {
+      return "green";
+    }
 
     const increase = Number(product.increasePercent);
+
     if (
       product.increasePercent === null ||
       product.increasePercent === undefined ||
@@ -169,46 +197,57 @@ export default function ProcessedMealsReports() {
       return "neutral";
     }
 
-    if (!validThreshold || increase < numericThreshold) return "yellow";
+    if (!validThreshold || increase < numericThreshold) {
+      return "yellow";
+    }
+
     return "red";
   };
 
   const getRowStyle = (product) => {
     const status = getIncreaseStatus(product);
+
     if (status === "green") return "bg-green-50/70 hover:bg-green-100/80";
     if (status === "yellow") return "bg-yellow-50/80 hover:bg-yellow-100/80";
     if (status === "red") return "bg-red-50/70 hover:bg-red-100/80";
+
     return "bg-slate-50 hover:bg-slate-100";
   };
 
   const getIncreaseTextStyle = (product) => {
     const status = getIncreaseStatus(product);
+
     if (status === "green") return "text-green-700";
     if (status === "yellow") return "text-amber-700";
     if (status === "red") return "text-red-700";
+
     return "text-slate-400";
   };
 
   const getStatusLabel = (product) => {
     const status = getIncreaseStatus(product);
+
     if (status === "green") return "بدون زيادة";
     if (status === "yellow") return "زيادة أقل من الحد";
     if (status === "red") return "تحتاج مراجعة";
+
     return "غير مكتمل";
   };
 
   const stats = useMemo(
     () => ({
       count: products.length,
+
       needsReview: products.filter(
         (item) =>
           item.increasePercent !== null &&
           Number(item.increasePercent) >=
-            (validThreshold ? numericThreshold : 10),
+            (validThreshold ? numericThreshold : 10)
       ).length,
+
       unavailable: products.filter((item) => item.newCost === null).length,
     }),
-    [products, numericThreshold, validThreshold],
+    [products, numericThreshold, validThreshold]
   );
 
   const sellingPriceCategories = useMemo(
@@ -216,52 +255,64 @@ export default function ProcessedMealsReports() {
       categories.length
         ? categories
         : Object.keys(selectedProduct?.currentSellingPrices || {}),
-    [categories, selectedProduct],
+    [categories, selectedProduct]
   );
 
   return (
     <div className="min-h-screen bg-slate-50" dir="rtl">
       <Header />
+
       <main className="mx-auto max-w-[1800px] px-4 py-6 sm:px-6 lg:px-8">
         <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
           <div>
             <p className="text-sm font-semibold text-orange-600">
               إدارة المنتجات المصنعة
             </p>
+
             <h1 className="mt-1 text-2xl font-bold text-slate-800">
               تقارير تكاليف المنتجات المصنعة
             </h1>
+
             <p className="mt-1 text-sm text-slate-500">
-              مقارنة التكلفة السابقة بالتكلفة المعاد حسابها من أسعار الخامات
-              الحالية.
+              مقارنة إجمالي التكلفة السابقة بإجمالي التكلفة المعاد حسابها من
+              أسعار الخامات الحالية.
             </p>
           </div>
-<button
-  type="button"
-  onClick={() =>
-    navigate("/foodandBeverageManagement/processedMeals")
-  }
-  className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 shadow-sm transition hover:bg-slate-100"
->
-  <span className="ml-2">→</span> العودة لإدارة المنتجات المصنعة
-</button>
+
+          <button
+            type="button"
+            onClick={() =>
+              navigate("/foodandBeverageManagement/processedMeals")
+            }
+            className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 shadow-sm transition hover:bg-slate-100"
+          >
+            <span className="ml-2">→</span>
+            العودة لإدارة المنتجات المصنعة
+          </button>
         </div>
 
         <section className="mb-5 grid grid-cols-1 gap-3 sm:grid-cols-3">
           <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
             <p className="text-sm text-slate-500">إجمالي المنتجات</p>
+
             <p className="mt-1 text-2xl font-bold text-slate-800">
               {stats.count.toLocaleString("en-US")}
             </p>
           </div>
+
           <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-            <p className="text-sm text-slate-500">منتجات وصلت لحد الزيادة</p>
+            <p className="text-sm text-slate-500">
+              منتجات وصلت لحد الزيادة
+            </p>
+
             <p className="mt-1 text-2xl font-bold text-red-600">
               {stats.needsReview.toLocaleString("en-US")}
             </p>
           </div>
+
           <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
             <p className="text-sm text-slate-500">تكلفة غير مكتملة</p>
+
             <p className="mt-1 text-2xl font-bold text-amber-600">
               {stats.unavailable.toLocaleString("en-US")}
             </p>
@@ -274,6 +325,7 @@ export default function ProcessedMealsReports() {
               <span className="mb-1.5 block text-sm font-semibold text-slate-700">
                 تاريخ إعادة الحساب
               </span>
+
               <input
                 type="date"
                 value={date}
@@ -281,10 +333,12 @@ export default function ProcessedMealsReports() {
                 className="w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm outline-none focus:border-orange-400"
               />
             </label>
+
             <label className="block">
               <span className="mb-1.5 block text-sm font-semibold text-slate-700">
                 حد الزيادة (%)
               </span>
+
               <input
                 type="number"
                 min="0"
@@ -294,10 +348,12 @@ export default function ProcessedMealsReports() {
                 className="w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm outline-none focus:border-orange-400"
               />
             </label>
+
             <div className="rounded-xl border border-orange-100 bg-orange-50 px-3 py-2.5 text-xs leading-6 text-orange-800">
               اضغط على أي منتج لعرض تفاصيله وأسعار البيع الحالية وإدخال السعر
               المقترح.
             </div>
+
             <div className="flex flex-wrap gap-2">
               <button
                 type="button"
@@ -307,6 +363,7 @@ export default function ProcessedMealsReports() {
               >
                 {loading ? "جاري التحديث..." : "إعادة تحميل التقرير"}
               </button>
+
               <button
                 type="button"
                 onClick={exportExcel}
@@ -318,17 +375,23 @@ export default function ProcessedMealsReports() {
               </button>
             </div>
           </div>
+
           <div className="mt-4 flex flex-wrap gap-4 border-t border-slate-100 pt-3 text-xs text-slate-600">
             <span className="flex items-center gap-2">
-              <i className="h-3 w-3 rounded bg-green-400" /> بدون زيادة
+              <i className="h-3 w-3 rounded bg-green-400" />
+              بدون زيادة
             </span>
+
             <span className="flex items-center gap-2">
-              <i className="h-3 w-3 rounded bg-yellow-300" /> زيادة أقل من الحد
+              <i className="h-3 w-3 rounded bg-yellow-300" />
+              زيادة أقل من الحد
             </span>
+
             <span className="flex items-center gap-2">
-              <i className="h-3 w-3 rounded bg-red-400" /> زيادة تساوي الحد أو
-              تتجاوزه
+              <i className="h-3 w-3 rounded bg-red-400" />
+              زيادة تساوي الحد أو تتجاوزه
             </span>
+
             <span className="text-slate-400">
               التقرير للعرض فقط؛ لا يغيّر الوصفات أو التكلفة المحفوظة.
             </span>
@@ -339,13 +402,15 @@ export default function ProcessedMealsReports() {
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 p-4">
             <div>
               <h2 className="font-bold text-slate-800">
-                مقارنة تكاليف المنتجات
+                مقارنة إجمالي تكاليف المنتجات
               </h2>
+
               <p className="mt-1 text-xs text-slate-500">
                 اضغط على الصف لعرض التفاصيل. السعر المقترح يُستخدم في ملف Excel
                 فقط ولا يتم حفظه.
               </p>
             </div>
+
             <input
               value={search}
               onChange={(event) => setSearch(event.target.value)}
@@ -374,26 +439,35 @@ export default function ProcessedMealsReports() {
                 <thead className="bg-slate-100 text-xs font-bold text-slate-600">
                   <tr>
                     <th className="whitespace-nowrap px-4 py-3">المنتج</th>
+
                     <th className="whitespace-nowrap px-4 py-3">الباركود</th>
+
                     <th className="whitespace-nowrap px-4 py-3">
                       الكارتة (Itemean)
                     </th>
+
                     <th className="whitespace-nowrap px-4 py-3">
-                      التكلفة السابقة / كجم
+                      إجمالي التكلفة السابقة
                     </th>
+
                     <th className="whitespace-nowrap px-4 py-3">
-                      التكلفة الجديدة / كجم
+                      إجمالي التكلفة الجديدة
                     </th>
+
                     <th className="whitespace-nowrap px-4 py-3">
                       نسبة الزيادة
                     </th>
+
                     <th className="whitespace-nowrap px-4 py-3">الحالة</th>
+
                     <th className="whitespace-nowrap px-4 py-3">التفاصيل</th>
                   </tr>
                 </thead>
+
                 <tbody className="divide-y divide-slate-100">
                   {filteredProducts.map((product) => {
                     const increase = product.increasePercent;
+
                     return (
                       <tr
                         key={product.id}
@@ -413,25 +487,33 @@ export default function ProcessedMealsReports() {
                           <div className="font-semibold text-slate-800">
                             {product.name}
                           </div>
+
                           <div className="mt-1 text-xs text-slate-500">
                             كود: {product.productCode || "—"}
                           </div>
                         </td>
+
                         <td className="whitespace-nowrap px-4 py-3 font-mono text-xs text-slate-600">
                           {product.barcode || "—"}
                         </td>
+
                         <td className="whitespace-nowrap px-4 py-3 font-mono text-xs text-slate-600">
                           {product.itemean || "—"}
                         </td>
+
                         <td className="whitespace-nowrap px-4 py-3 font-semibold tabular-nums text-slate-700">
                           {money(product.previousCost)}
                         </td>
+
                         <td className="whitespace-nowrap px-4 py-3 font-bold tabular-nums text-slate-900">
                           {money(product.newCost)}
                         </td>
+
                         <td className="whitespace-nowrap px-4 py-3">
                           {increase === null || increase === undefined ? (
-                            <span className="text-slate-400">غير متاح</span>
+                            <span className="text-slate-400">
+                              غير متاح
+                            </span>
                           ) : (
                             <span
                               className={`font-bold tabular-nums ${getIncreaseTextStyle(product)}`}
@@ -440,6 +522,7 @@ export default function ProcessedMealsReports() {
                             </span>
                           )}
                         </td>
+
                         <td className="whitespace-nowrap px-4 py-3">
                           <span
                             className={`inline-flex rounded-full px-2.5 py-1 text-xs font-bold ${
@@ -455,9 +538,11 @@ export default function ProcessedMealsReports() {
                             {getStatusLabel(product)}
                           </span>
                         </td>
+
                         <td className="whitespace-nowrap px-4 py-3 text-orange-700">
                           <span className="inline-flex items-center gap-1 font-semibold">
-                            عرض التفاصيل <span aria-hidden="true">←</span>
+                            عرض التفاصيل
+                            <span aria-hidden="true">←</span>
                           </span>
                         </td>
                       </tr>
@@ -467,6 +552,7 @@ export default function ProcessedMealsReports() {
               </table>
             </div>
           )}
+
           <div className="border-t border-slate-100 px-4 py-3 text-xs text-slate-500">
             عدد النتائج: {filteredProducts.length.toLocaleString("en-US")}
           </div>
@@ -477,7 +563,9 @@ export default function ProcessedMealsReports() {
         <div
           className="fixed inset-0 z-100 flex items-center justify-center bg-slate-950/55 p-3 backdrop-blur-sm sm:p-6"
           onMouseDown={(event) => {
-            if (event.target === event.currentTarget) setSelectedProduct(null);
+            if (event.target === event.currentTarget) {
+              setSelectedProduct(null);
+            }
           }}
         >
           <section
@@ -491,16 +579,19 @@ export default function ProcessedMealsReports() {
                 <p className="text-xs font-bold text-orange-600">
                   تفاصيل المنتج
                 </p>
+
                 <h2
                   id="product-details-title"
                   className="mt-1 truncate text-xl font-bold text-slate-900 sm:text-2xl"
                 >
                   {selectedProduct.name}
                 </h2>
+
                 <p className="mt-1 text-xs text-slate-500">
                   كود المنتج: {selectedProduct.productCode || "—"}
                 </p>
               </div>
+
               <button
                 type="button"
                 onClick={() => setSelectedProduct(null)}
@@ -515,12 +606,17 @@ export default function ProcessedMealsReports() {
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
                   <p className="text-xs text-slate-500">الباركود</p>
+
                   <p className="mt-1 font-mono text-sm font-semibold text-slate-800">
                     {selectedProduct.barcode || "—"}
                   </p>
                 </div>
+
                 <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
-                  <p className="text-xs text-slate-500">الكارتة (Itemean)</p>
+                  <p className="text-xs text-slate-500">
+                    الكارتة (Itemean)
+                  </p>
+
                   <p className="mt-1 font-mono text-sm font-semibold text-slate-800">
                     {selectedProduct.itemean || "—"}
                   </p>
@@ -529,25 +625,35 @@ export default function ProcessedMealsReports() {
 
               <div>
                 <h3 className="mb-3 text-sm font-bold text-slate-800">
-                  مقارنة التكلفة لكل كجم
+                  مقارنة إجمالي تكلفة التصنيع
                 </h3>
+
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                   <div className="rounded-2xl border border-slate-200 p-4">
-                    <p className="text-xs text-slate-500">التكلفة السابقة</p>
+                    <p className="text-xs text-slate-500">
+                      إجمالي التكلفة السابقة
+                    </p>
+
                     <p className="mt-2 text-xl font-bold tabular-nums text-slate-700">
                       {money(selectedProduct.previousCost)}{" "}
                       <span className="text-xs font-medium">جنيه</span>
                     </p>
                   </div>
+
                   <div className="rounded-2xl border border-orange-200 bg-orange-50 p-4">
-                    <p className="text-xs text-orange-700">التكلفة الجديدة</p>
+                    <p className="text-xs text-orange-700">
+                      إجمالي التكلفة الجديدة
+                    </p>
+
                     <p className="mt-2 text-xl font-bold tabular-nums text-orange-800">
                       {money(selectedProduct.newCost)}{" "}
                       <span className="text-xs font-medium">جنيه</span>
                     </p>
                   </div>
+
                   <div className="rounded-2xl border border-slate-200 p-4">
                     <p className="text-xs text-slate-500">نسبة الزيادة</p>
+
                     <p
                       className={`mt-2 text-xl font-bold tabular-nums ${getIncreaseTextStyle(selectedProduct)}`}
                     >
@@ -556,6 +662,7 @@ export default function ProcessedMealsReports() {
                         ? "غير متاح"
                         : `${Number(selectedProduct.increasePercent).toFixed(2)}%`}
                     </p>
+
                     <p className="mt-1 text-xs text-slate-500">
                       {getStatusLabel(selectedProduct)}
                     </p>
@@ -568,8 +675,12 @@ export default function ProcessedMealsReports() {
                   <h3 className="text-sm font-bold text-slate-800">
                     أسعار البيع الحالية حسب الفئة
                   </h3>
-                  <span className="text-xs text-slate-400">للاطلاع فقط</span>
+
+                  <span className="text-xs text-slate-400">
+                    للاطلاع فقط
+                  </span>
                 </div>
+
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
                   {sellingPriceCategories.length ? (
                     sellingPriceCategories.map((region) => (
@@ -577,10 +688,13 @@ export default function ProcessedMealsReports() {
                         key={region}
                         className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3"
                       >
-                        <span className="text-sm text-slate-600">{region}</span>
+                        <span className="text-sm text-slate-600">
+                          {region}
+                        </span>
+
                         <span className="font-bold tabular-nums text-slate-800">
                           {money(
-                            selectedProduct.currentSellingPrices?.[region],
+                            selectedProduct.currentSellingPrices?.[region]
                           )}{" "}
                           ج
                         </span>
@@ -599,10 +713,12 @@ export default function ProcessedMealsReports() {
                   <span className="text-sm font-bold text-slate-800">
                     سعر البيع الجديد المقترح
                   </span>
+
                   <span className="mt-1 block text-xs text-slate-500">
                     أدخل السعر الذي تريد إظهاره في تقرير Excel. لن يتم حفظه في
                     قاعدة البيانات.
                   </span>
+
                   <div className="mt-3 flex flex-wrap items-center gap-2">
                     <input
                       type="number"
@@ -618,6 +734,7 @@ export default function ProcessedMealsReports() {
                       placeholder="أدخل السعر المقترح"
                       className="w-full max-w-xs rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm outline-none transition focus:border-orange-500 focus:ring-2 focus:ring-orange-100"
                     />
+
                     <span className="text-sm font-semibold text-slate-500">
                       جنيه
                     </span>
@@ -628,9 +745,10 @@ export default function ProcessedMealsReports() {
               {selectedProduct.missingIngredients?.length > 0 && (
                 <div className="rounded-2xl border border-red-200 bg-red-50 p-4">
                   <h3 className="text-sm font-bold text-red-800">
-                    مكونات لم تُحسب ({selectedProduct.missingIngredients.length}
-                    )
+                    مكونات لم تُحسب (
+                    {selectedProduct.missingIngredients.length})
                   </h3>
+
                   <ul className="mt-2 space-y-2 text-sm text-red-700">
                     {selectedProduct.missingIngredients.map((item, index) => (
                       <li
@@ -638,7 +756,10 @@ export default function ProcessedMealsReports() {
                         className="rounded-lg bg-white/70 px-3 py-2"
                       >
                         <span className="font-semibold">{item.name}</span>
-                        <span className="text-red-600"> — {item.reason}</span>
+
+                        <span className="text-red-600">
+                          {" "}— {item.reason}
+                        </span>
                       </li>
                     ))}
                   </ul>
@@ -648,9 +769,10 @@ export default function ProcessedMealsReports() {
 
             <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 bg-slate-50 px-5 py-4 sm:px-6">
               <p className="text-xs text-slate-500">
-                السعر المقترح سيظل موجودًا عند إغلاق التفاصيل، وسيُرسل مع تصدير
-                Excel.
+                السعر المقترح سيظل موجودًا عند إغلاق التفاصيل، وسيُرسل مع
+                تصدير Excel.
               </p>
+
               <button
                 type="button"
                 onClick={() => setSelectedProduct(null)}

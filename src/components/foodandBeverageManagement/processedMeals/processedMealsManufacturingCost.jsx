@@ -1791,8 +1791,8 @@ function processedMealsManufacturingCost() {
       Number.isFinite(parsedPackagingCost) && parsedPackagingCost >= 0
         ? parsedPackagingCost
         : 0;
-    // تكلفة التعبئة المدخلة لكل كيلو تُحوّل إلى إجمالي تكلفة التعبئة.
-    const packagingTotalCost = packagingCostPerKg * totalQuantityKg;
+    // تكلفة التعبئة مبلغ ثابت يضاف مرة واحدة، مثل مبلغ الخدمة.
+    const packagingTotalCost = packagingCostPerKg;
 
     // إجمالي تكلفة المنتج = الخامات + التعبئة + مبلغ الخدمة المضاف مرة واحدة.
     const serviceAmount = product.hasServiceAmount === false ? 0 : Math.max(0, Number(product.serviceAmount || 0));
@@ -2001,8 +2001,8 @@ function processedMealsManufacturingCost() {
   const activePackagingCostPerKg = hasPackagingCost
     ? normalizedPackagingCostPerKg
     : 0;
-  // تكلفة التعبئة المدخلة لكل كيلو تُحسب على إجمالي الكمية الوزنية.
-  const packagingTotalCost = activePackagingCostPerKg * totalQuantityKg;
+  // تكلفة التعبئة مبلغ ثابت يضاف مرة واحدة، ولا يُضرب في إجمالي الكمية.
+  const packagingTotalCost = activePackagingCostPerKg;
 
   // إجمالي تكلفة المنتج = الخامات + التعبئة + مبلغ الخدمة المضاف مرة واحدة.
   const activeServiceAmount = hasServiceAmount ? Math.max(0, Number(serviceAmount || 0)) : 0;
@@ -2682,12 +2682,11 @@ function processedMealsManufacturingCost() {
   return (
     <>
       {pageHeader}
-
       <main
         dir="rtl"
         className="min-h-screen bg-slate-100 px-3 py-6 md:px-6 md:py-8"
       >
-        <div className="mx-auto max-w-[1650px]">
+        <div className="mx-auto max-w-[1700px]">
           {/* Page Header */}
 
           <div className="mb-7 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
@@ -3004,7 +3003,7 @@ function processedMealsManufacturingCost() {
                   </div>
                   <div className="flex flex-wrap items-end gap-2">
                     <label className="min-w-48 flex-1 text-xs font-bold text-slate-600">
-                      تكلفة التعبئة لكل كيلو (جنيه)
+                      تكلفة التعبئة (مبلغ ثابت بالجنيه)
                       <input
                         type="number"
                         min="0"
@@ -3184,7 +3183,7 @@ function processedMealsManufacturingCost() {
                               <span>تكلفة التعبئة</span>
                             </div>
                             <span className="mt-1 inline-flex rounded-md bg-emerald-100 px-2 py-1 text-[10px] font-bold text-emerald-700">
-                              تكلفة لكل كيلو
+                              مبلغ ثابت يُضاف مرة واحدة
                             </span>
                           </td>
                           <td className="border-b border-emerald-100 px-4 py-4 text-sm text-slate-600">
@@ -3194,14 +3193,14 @@ function processedMealsManufacturingCost() {
                             —
                           </td>
                           <td className="border-b border-emerald-100 px-4 py-4 text-sm text-slate-600">
-                            {money(normalizedPackagingCostPerKg)} جنيه / كيلو
+                            {money(normalizedPackagingCostPerKg)} جنيه
                           </td>
                           <td className="border-b border-emerald-100 px-4 py-4 text-sm text-slate-400">
                             —
                           </td>
                           <td className="border-b border-emerald-100 px-4 py-4">
                             <span className="rounded-lg bg-emerald-100 px-3 py-1.5 text-xs font-bold text-emerald-700">
-                              لكل كيلو
+                              مرة واحدة
                             </span>
                           </td>
                           <td className="border-b border-emerald-100 px-4 py-4 text-sm font-extrabold text-emerald-700">
@@ -3635,7 +3634,7 @@ function processedMealsManufacturingCost() {
                       <p className="text-sm text-slate-500">إجمالي تكلفة التعبئة</p>
 
                       <p className="mt-2 text-xl font-extrabold text-orange-700">
-                        {money(selectedProduct.packagingTotalCost ?? (Number(selectedProduct.packagingCostPerKg || 0) * Number(selectedProduct.totalQuantityKg || 0)))} جنيه
+                        {money(selectedProduct.packagingTotalCost ?? Number(selectedProduct.packagingCostPerKg || 0))} جنيه
                       </p>
                     </div>
                   </div>
@@ -3717,13 +3716,13 @@ function processedMealsManufacturingCost() {
                           تكلفة التعبئة
                         </h3>
                         <p className="mt-1 text-xs text-emerald-700">
-                          تعديل تكلفة التعبئة المضافة لكل كيلو من المنتج المصنع
+                          تعديل مبلغ التعبئة الثابت للمنتج المصنع
                         </p>
                       </div>
                     </div>
                     <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
                       <label className="flex-1 text-sm font-bold text-slate-700">
-                        تكلفة التعبئة لكل كيلو (جنيه)
+                        تكلفة التعبئة (مبلغ ثابت بالجنيه)
                         <input
                           type="number"
                           min="0"
@@ -3961,7 +3960,7 @@ function processedMealsManufacturingCost() {
                               </td>
                               <td className="border-b border-emerald-100 px-4 py-4">
                                 <span className="rounded-lg bg-emerald-100 px-3 py-1.5 text-xs font-bold text-emerald-700">
-                                  لكل كيلو
+                                  مرة واحدة
                                 </span>
                               </td>
                               <td className="border-b border-emerald-100 px-4 py-4 text-sm font-extrabold text-emerald-700">
@@ -4123,7 +4122,7 @@ function processedMealsManufacturingCost() {
                         </p>
 
                         <p className="mt-1 font-extrabold text-orange-700">
-                          {money(selectedProduct.packagingTotalCost ?? (Number(selectedProduct.packagingCostPerKg || 0) * Number(selectedProduct.totalQuantityKg || 0)))} جنيه
+                          {money(selectedProduct.packagingTotalCost ?? Number(selectedProduct.packagingCostPerKg || 0))} جنيه
                         </p>
                       </div>
                     </div>
