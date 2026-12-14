@@ -564,7 +564,9 @@ function processedMealsManufacturingCost() {
   const [hasPackagingCost, setHasPackagingCost] = useState(false);
   const [manufacturingType, setManufacturingType] = useState("pizza");
   const [serviceAmount, setServiceAmount] = useState("0");
+  const [hasServiceAmount, setHasServiceAmount] = useState(false);
   const [taxPercentage, setTaxPercentage] = useState("0");
+  const [hasTaxPercentage, setHasTaxPercentage] = useState(false);
 
   const [ingredientDraft, setIngredientDraft] = useState({
     ...createEmptyIngredientDraft(),
@@ -583,6 +585,8 @@ function processedMealsManufacturingCost() {
   const [detailsError, setDetailsError] = useState("");
   const [editingIngredientId, setEditingIngredientId] = useState(null);
   const [detailPackagingCostPerKg, setDetailPackagingCostPerKg] = useState("0");
+  const [detailServiceAmount, setDetailServiceAmount] = useState("0");
+  const [detailTaxPercentage, setDetailTaxPercentage] = useState("0");
   const [catalogSearch, setCatalogSearch] = useState("");
   const [detailCatalogSearch, setDetailCatalogSearch] = useState("");
   const [detailDraft, setDetailDraft] = useState({
@@ -1790,8 +1794,9 @@ function processedMealsManufacturingCost() {
     // تكلفة التعبئة المدخلة لكل كيلو تُحوّل إلى إجمالي تكلفة التعبئة.
     const packagingTotalCost = packagingCostPerKg * totalQuantityKg;
 
-    // إجمالي تكلفة المنتج = إجمالي تكلفة الخامات + إجمالي تكلفة التعبئة.
-    const totalCost = rawTotalCost + packagingTotalCost;
+    // إجمالي تكلفة المنتج = الخامات + التعبئة + مبلغ الخدمة المضاف مرة واحدة.
+    const serviceAmount = product.hasServiceAmount === false ? 0 : Math.max(0, Number(product.serviceAmount || 0));
+    const totalCost = rawTotalCost + packagingTotalCost + serviceAmount;
 
     return {
       ...product,
@@ -1799,6 +1804,7 @@ function processedMealsManufacturingCost() {
       rawTotalCost,
       packagingCostPerKg,
       packagingTotalCost,
+      serviceAmount,
       totalCost,
       totalQuantityKg,
     };
@@ -1850,6 +1856,9 @@ function processedMealsManufacturingCost() {
 
     // عرض البيانات فورًا لو موجودة
     setSelectedProductDetails(hasCachedDetails ? cachedDetails : null);
+    setDetailPackagingCostPerKg(String(cachedDetails.packagingCostPerKg ?? 0));
+    setDetailServiceAmount(String(cachedDetails.serviceAmount ?? 0));
+    setDetailTaxPercentage(String(cachedDetails.taxPercentage ?? 0));
 
     // لا تظهر شاشة التحميل إذا كانت المكونات محملة مسبقًا
     setIsLoadingDetails(!hasCachedDetails);
@@ -1888,6 +1897,8 @@ function processedMealsManufacturingCost() {
       );
       setSelectedProductDetails(recalculatedDetails);
       setDetailPackagingCostPerKg(String(recalculatedDetails.packagingCostPerKg));
+      setDetailServiceAmount(String(recalculatedDetails.serviceAmount ?? 0));
+      setDetailTaxPercentage(String(recalculatedDetails.taxPercentage ?? 0));
 
       setProducts((previous) =>
         previous.map((item) =>
@@ -1912,6 +1923,8 @@ function processedMealsManufacturingCost() {
     setSelectedProductId(null);
     setSelectedProductDetails(null);
     setDetailPackagingCostPerKg("0");
+    setDetailServiceAmount("0");
+    setDetailTaxPercentage("0");
     setIsLoadingDetails(false);
     setDetailsError("");
     resetDetailDraft();
@@ -1930,7 +1943,9 @@ function processedMealsManufacturingCost() {
     setHasPackagingCost(false);
     setManufacturingType("pizza");
     setServiceAmount("0");
+    setHasServiceAmount(false);
     setTaxPercentage("0");
+    setHasTaxPercentage(false);
     resetIngredientDraft();
   };
 
@@ -1989,8 +2004,10 @@ function processedMealsManufacturingCost() {
   // تكلفة التعبئة المدخلة لكل كيلو تُحسب على إجمالي الكمية الوزنية.
   const packagingTotalCost = activePackagingCostPerKg * totalQuantityKg;
 
-  // إجمالي تكلفة المنتج = إجمالي تكلفة الخامات + إجمالي تكلفة التعبئة.
-  const totalCost = rawTotalCost + packagingTotalCost;
+  // إجمالي تكلفة المنتج = الخامات + التعبئة + مبلغ الخدمة المضاف مرة واحدة.
+  const activeServiceAmount = hasServiceAmount ? Math.max(0, Number(serviceAmount || 0)) : 0;
+  const activeTaxPercentage = hasTaxPercentage ? Math.max(0, Number(taxPercentage || 0)) : 0;
+  const totalCost = rawTotalCost + packagingTotalCost + activeServiceAmount;
 
   /* Products and Statistics */
 
@@ -2281,8 +2298,9 @@ function processedMealsManufacturingCost() {
         costDate,
         packagingCostPerKg: activePackagingCostPerKg,
         manufacturingType: manufacturingType.trim(),
-        serviceAmount: Number(serviceAmount || 0),
-        taxPercentage: Number(taxPercentage || 0),
+        serviceAmount: activeServiceAmount,
+        hasServiceAmount,
+        taxPercentage: activeTaxPercentage,
       },
       [...ingredients],
     );
@@ -2334,7 +2352,9 @@ function processedMealsManufacturingCost() {
     setHasPackagingCost(Number(product.packagingCostPerKg ?? 0) > 0);
     setManufacturingType(String(product.manufacturingType || "pizza"));
     setServiceAmount(String(product.serviceAmount ?? 0));
+    setHasServiceAmount(Number(product.serviceAmount ?? 0) > 0);
     setTaxPercentage(String(product.taxPercentage ?? 0));
+    setHasTaxPercentage(Number(product.taxPercentage ?? 0) > 0);
 
     setCostDate(product.costDate || getTodayDate());
 
@@ -2361,6 +2381,8 @@ function processedMealsManufacturingCost() {
   const updateSelectedProduct = async (
     updatedIngredients,
     nextPackagingCostPerKg,
+    nextServiceAmount,
+    nextTaxPercentage,
   ) => {
     if (!selectedProduct) return false;
 
@@ -2377,13 +2399,30 @@ function processedMealsManufacturingCost() {
       return false;
     }
 
+    const parsedServiceAmount = Number(
+      nextServiceAmount ?? detailServiceAmount ?? selectedProduct.serviceAmount ?? 0,
+    );
+    const parsedTaxPercentage = Number(
+      nextTaxPercentage ?? detailTaxPercentage ?? selectedProduct.taxPercentage ?? 0,
+    );
+
+    if (!Number.isFinite(parsedServiceAmount) || parsedServiceAmount < 0) {
+      alert("أدخل مبلغ خدمة صحيح ولا يقل عن صفر");
+      return false;
+    }
+    if (!Number.isFinite(parsedTaxPercentage) || parsedTaxPercentage < 0) {
+      alert("أدخل نسبة ضريبة صحيحة ولا تقل عن صفر");
+      return false;
+    }
+
     const updated = calculateProduct(
       {
         ...selectedProduct,
         packagingCostPerKg: parsedPackagingCost,
         manufacturingType: selectedProduct.manufacturingType || manufacturingType || "pizza",
-        serviceAmount: Number(selectedProduct.serviceAmount ?? serviceAmount ?? 0),
-        taxPercentage: Number(selectedProduct.taxPercentage ?? taxPercentage ?? 0),
+        serviceAmount: parsedServiceAmount,
+        hasServiceAmount: parsedServiceAmount > 0,
+        taxPercentage: parsedTaxPercentage,
       },
       updatedIngredients,
     );
@@ -2403,6 +2442,9 @@ function processedMealsManufacturingCost() {
         ...updated,
         ...saved,
         packagingCostPerKg: parsedPackagingCost,
+        serviceAmount: parsedServiceAmount,
+        hasServiceAmount: parsedServiceAmount > 0,
+        taxPercentage: parsedTaxPercentage,
         ingredients: Array.isArray(saved.ingredients)
           ? saved.ingredients
           : updatedIngredients,
@@ -2422,6 +2464,8 @@ function processedMealsManufacturingCost() {
 
       setSelectedProductDetails(normalizedSaved);
       setDetailPackagingCostPerKg(String(parsedPackagingCost));
+      setDetailServiceAmount(String(parsedServiceAmount));
+      setDetailTaxPercentage(String(parsedTaxPercentage));
       setDetailsError("");
 
       return true;
@@ -2643,7 +2687,7 @@ function processedMealsManufacturingCost() {
         dir="rtl"
         className="min-h-screen bg-slate-100 px-3 py-6 md:px-6 md:py-8"
       >
-        <div className="mx-auto max-w-375">
+        <div className="mx-auto max-w-[1650px]">
           {/* Page Header */}
 
           <div className="mb-7 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
@@ -2865,14 +2909,6 @@ function processedMealsManufacturingCost() {
                   <label className="mb-2 block text-sm font-bold text-slate-700">نوع التصنيع</label>
                   <input type="text" value={manufacturingType} onChange={(event) => setManufacturingType(event.target.value)} placeholder="اكتب نوع التصنيع..." className={inputClass} required />
                 </div>
-                <div>
-                  <label className="mb-2 block text-sm font-bold text-slate-700">مبلغ الخدمة (جنيه)</label>
-                  <input type="number" min="0" step="0.01" value={serviceAmount} onChange={(event) => setServiceAmount(event.target.value)} className={inputClass} />
-                </div>
-                <div>
-                  <label className="mb-2 block text-sm font-bold text-slate-700">نسبة الضريبة (%)</label>
-                  <input type="number" min="0" step="0.01" value={taxPercentage} onChange={(event) => setTaxPercentage(event.target.value)} className={inputClass} />
-                </div>
               </div>
 
               {/* Add Ingredient */}
@@ -2960,9 +2996,9 @@ function processedMealsManufacturingCost() {
                     </h3>
                     <span className="rounded-lg bg-white px-3 py-1.5 text-xs font-bold text-slate-600 shadow-sm">
                       {ingredients.length +
-                        (hasPackagingCost && normalizedPackagingCostPerKg > 0
-                          ? 1
-                          : 0)}{" "}
+                        (hasPackagingCost && normalizedPackagingCostPerKg > 0 ? 1 : 0) +
+                        (hasServiceAmount && activeServiceAmount > 0 ? 1 : 0) +
+                        (hasTaxPercentage && Number(taxPercentage) > 0 ? 1 : 0)}{" "}
                       مكون
                     </span>
                   </div>
@@ -3014,6 +3050,28 @@ function processedMealsManufacturingCost() {
                         : hasPackagingCost
                           ? "تحديث التعبئة"
                           : "+ إضافة"}
+                    </button>
+                    <label className="min-w-40 flex-1 text-xs font-bold text-slate-600">
+                      مبلغ الخدمة (جنيه)
+                      <input type="number" min="0" step="0.01" inputMode="decimal" value={serviceAmount} onChange={(event) => setServiceAmount(event.target.value)} placeholder="مثال: 5" className={`${inputClass} mt-1`} />
+                    </label>
+                    <button type="button" onClick={() => {
+                      const value = Number(serviceAmount);
+                      if (!Number.isFinite(value) || value <= 0) { alert("أدخل مبلغ خدمة أكبر من صفر"); return; }
+                      setHasServiceAmount(true);
+                    }} className="inline-flex h-11 items-center justify-center rounded-xl bg-orange-600 px-5 text-sm font-bold text-white hover:bg-orange-700">
+                      {hasServiceAmount ? "تحديث الخدمة ✓" : "+ إضافة"}
+                    </button>
+                    <label className="min-w-40 flex-1 text-xs font-bold text-slate-600">
+                      نسبة الضريبة (%)
+                      <input type="number" min="0" step="0.01" inputMode="decimal" value={taxPercentage} onChange={(event) => setTaxPercentage(event.target.value)} placeholder="مثال: 14" className={`${inputClass} mt-1`} />
+                    </label>
+                    <button type="button" onClick={() => {
+                      const value = Number(taxPercentage);
+                      if (!Number.isFinite(value) || value <= 0) { alert("أدخل نسبة ضريبة أكبر من صفر"); return; }
+                      setHasTaxPercentage(true);
+                    }} className="inline-flex h-11 items-center justify-center rounded-xl bg-blue-600 px-5 text-sm font-bold text-white hover:bg-blue-700">
+                      {hasTaxPercentage ? "تحديث الضريبة ✓" : "+ إضافة"}
                     </button>
                   </div>
                 </div>
@@ -3164,9 +3222,38 @@ function processedMealsManufacturingCost() {
                         </tr>
                       )}
 
+                      {hasServiceAmount && activeServiceAmount > 0 && (
+                        <tr className="bg-orange-50/80">
+                          <td className="border-b border-orange-100 px-4 py-4 text-sm text-slate-400">{ingredients.length + (hasPackagingCost && normalizedPackagingCostPerKg > 0 ? 2 : 1)}</td>
+                          <td className="border-b border-orange-100 px-4 py-4 font-bold text-orange-800">🛠️ مبلغ الخدمة</td>
+                          <td className="border-b border-orange-100 px-4 py-4 text-sm text-slate-600">خدمة تصنيع</td>
+                          <td className="border-b border-orange-100 px-4 py-4 text-sm text-slate-600">—</td>
+                          <td className="border-b border-orange-100 px-4 py-4 text-sm text-slate-600">—</td>
+                          <td className="border-b border-orange-100 px-4 py-4 text-sm text-slate-600">1</td>
+                          <td className="border-b border-orange-100 px-4 py-4 text-sm text-slate-600">مرة واحدة</td>
+                          <td className="border-b border-orange-100 px-4 py-4 text-sm font-extrabold text-orange-700">{money(activeServiceAmount)} جنيه</td>
+                          <td className="border-b border-orange-100 px-4 py-4 text-center"><button type="button" onClick={() => setHasServiceAmount(false)} className="rounded-lg bg-red-50 px-3 py-2 text-xs font-bold text-red-600 hover:bg-red-100">حذف</button></td>
+                        </tr>
+                      )}
+
+                      {hasTaxPercentage && Number(taxPercentage) > 0 && (
+                        <tr className="bg-blue-50/80">
+                          <td className="border-b border-blue-100 px-4 py-4 text-sm text-slate-400">{ingredients.length + (hasPackagingCost && normalizedPackagingCostPerKg > 0 ? 2 : 1) + (hasServiceAmount && activeServiceAmount > 0 ? 1 : 0)}</td>
+                          <td className="border-b border-blue-100 px-4 py-4 font-bold text-blue-800">🧾 نسبة الضريبة</td>
+                          <td className="border-b border-blue-100 px-4 py-4 text-sm text-slate-600">ضريبة المنتج</td>
+                          <td className="border-b border-blue-100 px-4 py-4 text-sm text-slate-600">—</td>
+                          <td className="border-b border-blue-100 px-4 py-4 text-sm text-slate-600">—</td>
+                          <td className="border-b border-blue-100 px-4 py-4 text-sm text-slate-600">{money(Number(taxPercentage))}%</td>
+                          <td className="border-b border-blue-100 px-4 py-4 text-sm text-slate-600">نسبة مئوية</td>
+                          <td className="border-b border-blue-100 px-4 py-4 text-sm font-bold text-blue-700">لا تدخل في إجمالي التكلفة حاليًا</td>
+                          <td className="border-b border-blue-100 px-4 py-4 text-center"><button type="button" onClick={() => setHasTaxPercentage(false)} className="rounded-lg bg-red-50 px-3 py-2 text-xs font-bold text-red-600 hover:bg-red-100">حذف</button></td>
+                        </tr>
+                      )}
+
                       {ingredients.length === 0 &&
-                        (!hasPackagingCost ||
-                          normalizedPackagingCostPerKg <= 0) && (
+                        (!hasPackagingCost || normalizedPackagingCostPerKg <= 0) &&
+                        (!hasServiceAmount || activeServiceAmount <= 0) &&
+                        (!hasTaxPercentage || Number(taxPercentage) <= 0) && (
                           <tr>
                             <td colSpan={9} className="px-4 py-12 text-center">
                               <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-slate-100 text-2xl">
@@ -3178,7 +3265,7 @@ function processedMealsManufacturingCost() {
                               </p>
 
                               <p className="mt-1 text-sm text-slate-400">
-                                أضف الخامات أو تكلفة التعبئة من الأعلى
+                                أضف الخامات أو تكلفة التعبئة أو مبلغ الخدمة أو نسبة الضريبة من الأعلى
                               </p>
                             </td>
                           </tr>
@@ -3671,6 +3758,75 @@ function processedMealsManufacturingCost() {
                     </p>
                   </section>
 
+                  {/* Service Amount and Tax Editors inside details modal */}
+                  <div className="mb-6 grid grid-cols-1 gap-4 lg:grid-cols-2">
+                    <section className="rounded-2xl border border-amber-200 bg-amber-50/60 p-4 sm:p-5">
+                      <h3 className="font-extrabold text-amber-900">مبلغ الخدمة</h3>
+                      <p className="mt-1 text-xs text-amber-700">مبلغ ثابت يُضاف مرة واحدة إلى إجمالي التكلفة.</p>
+                      <div className="mt-3 flex flex-col gap-3 sm:flex-row sm:items-end">
+                        <label className="flex-1 text-sm font-bold text-slate-700">
+                          مبلغ الخدمة (جنيه)
+                          <input
+                            id="detail-service-amount-input"
+                            type="number"
+                            min="0"
+                            step="0.01"
+                            value={detailServiceAmount}
+                            onChange={(event) => setDetailServiceAmount(event.target.value)}
+                            className={`${inputClass} mt-2`}
+                            placeholder="مثال: 5"
+                          />
+                        </label>
+                        <button
+                          type="button"
+                          disabled={isSaving}
+                          onClick={() => updateSelectedProduct(
+                            selectedProduct.ingredients || [],
+                            detailPackagingCostPerKg,
+                            detailServiceAmount,
+                            detailTaxPercentage,
+                          )}
+                          className="rounded-xl bg-amber-600 px-5 py-3 text-sm font-bold text-white hover:bg-amber-700 disabled:opacity-50"
+                        >
+                          {isSaving ? "جارٍ الحفظ..." : "حفظ مبلغ الخدمة"}
+                        </button>
+                      </div>
+                    </section>
+
+                    <section className="rounded-2xl border border-violet-200 bg-violet-50/60 p-4 sm:p-5">
+                      <h3 className="font-extrabold text-violet-900">نسبة الضريبة</h3>
+                      <p className="mt-1 text-xs text-violet-700">تُحفظ وتظهر في الجدول، ولا تدخل في إجمالي التكلفة حاليًا.</p>
+                      <div className="mt-3 flex flex-col gap-3 sm:flex-row sm:items-end">
+                        <label className="flex-1 text-sm font-bold text-slate-700">
+                          نسبة الضريبة (%)
+                          <input
+                            id="detail-tax-percentage-input"
+                            type="number"
+                            min="0"
+                            step="0.01"
+                            value={detailTaxPercentage}
+                            onChange={(event) => setDetailTaxPercentage(event.target.value)}
+                            className={`${inputClass} mt-2`}
+                            placeholder="مثال: 14"
+                          />
+                        </label>
+                        <button
+                          type="button"
+                          disabled={isSaving}
+                          onClick={() => updateSelectedProduct(
+                            selectedProduct.ingredients || [],
+                            detailPackagingCostPerKg,
+                            detailServiceAmount,
+                            detailTaxPercentage,
+                          )}
+                          className="rounded-xl bg-violet-600 px-5 py-3 text-sm font-bold text-white hover:bg-violet-700 disabled:opacity-50"
+                        >
+                          {isSaving ? "جارٍ الحفظ..." : "حفظ نسبة الضريبة"}
+                        </button>
+                      </div>
+                    </section>
+                  </div>
+
                   {/* Components Table */}
 
                   <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
@@ -3876,9 +4032,46 @@ function processedMealsManufacturingCost() {
                             </tr>
                           )}
 
+                          {Number(selectedProduct.serviceAmount || 0) > 0 && (
+                            <tr className="bg-amber-50/70">
+                              <td className="border-b border-amber-100 px-4 py-4 text-sm text-slate-400">
+                                {(selectedProduct.ingredients || []).length + (Number(selectedProduct.packagingCostPerKg || 0) > 0 ? 2 : 1)}
+                              </td>
+                              <td className="border-b border-amber-100 px-4 py-4 font-bold text-amber-800">💼 مبلغ الخدمة</td>
+                              <td className="border-b border-amber-100 px-4 py-4 text-sm text-slate-600">خدمة المنتج</td>
+                              <td className="border-b border-amber-100 px-4 py-4 text-sm text-slate-600">—</td>
+                              <td className="border-b border-amber-100 px-4 py-4 text-sm text-slate-600">{money(selectedProduct.serviceAmount)} جنيه</td>
+                              <td className="border-b border-amber-100 px-4 py-4 text-sm text-slate-400">—</td>
+                              <td className="border-b border-amber-100 px-4 py-4">مرة واحدة</td>
+                              <td className="border-b border-amber-100 px-4 py-4 text-sm font-extrabold text-amber-700">{money(selectedProduct.serviceAmount)} جنيه</td>
+                              <td className="border-b border-amber-100 px-4 py-4 text-center">
+                                <button type="button" onClick={() => document.getElementById("detail-service-amount-input")?.scrollIntoView({ behavior: "smooth", block: "center" })} className="rounded-lg bg-blue-50 px-3 py-2 text-xs font-bold text-blue-700">تعديل</button>
+                              </td>
+                            </tr>
+                          )}
+
+                          {Number(selectedProduct.taxPercentage || 0) > 0 && (
+                            <tr className="bg-violet-50/70">
+                              <td className="border-b border-violet-100 px-4 py-4 text-sm text-slate-400">
+                                {(selectedProduct.ingredients || []).length + (Number(selectedProduct.packagingCostPerKg || 0) > 0 ? 2 : 1) + (Number(selectedProduct.serviceAmount || 0) > 0 ? 1 : 0)}
+                              </td>
+                              <td className="border-b border-violet-100 px-4 py-4 font-bold text-violet-800">٪ نسبة الضريبة</td>
+                              <td className="border-b border-violet-100 px-4 py-4 text-sm text-slate-600">ضريبة المنتج</td>
+                              <td className="border-b border-violet-100 px-4 py-4 text-sm text-slate-600">—</td>
+                              <td className="border-b border-violet-100 px-4 py-4 text-sm text-slate-600">{money(selectedProduct.taxPercentage)}%</td>
+                              <td className="border-b border-violet-100 px-4 py-4 text-sm text-slate-400">—</td>
+                              <td className="border-b border-violet-100 px-4 py-4">نسبة مئوية</td>
+                              <td className="border-b border-violet-100 px-4 py-4 text-sm font-bold text-violet-700">لا تدخل في إجمالي التكلفة حاليًا</td>
+                              <td className="border-b border-violet-100 px-4 py-4 text-center">
+                                <button type="button" onClick={() => document.getElementById("detail-tax-percentage-input")?.scrollIntoView({ behavior: "smooth", block: "center" })} className="rounded-lg bg-blue-50 px-3 py-2 text-xs font-bold text-blue-700">تعديل</button>
+                              </td>
+                            </tr>
+                          )}
+
                           {(selectedProduct.ingredients || []).length === 0 &&
-                            Number(selectedProduct.packagingCostPerKg || 0) <=
-                              0 && (
+                            Number(selectedProduct.packagingCostPerKg || 0) <= 0 &&
+                            Number(selectedProduct.serviceAmount || 0) <= 0 &&
+                            Number(selectedProduct.taxPercentage || 0) <= 0 && (
                               <tr>
                                 <td
                                   colSpan={9}
