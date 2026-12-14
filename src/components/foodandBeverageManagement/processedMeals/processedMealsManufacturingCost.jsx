@@ -534,6 +534,9 @@ function processedMealsManufacturingCost() {
   const [products, setProducts] = useState([]);
   const [poultryCatalog, setPoultryCatalog] = useState([]);
   const [isSaving, setIsSaving] = useState(false);
+  const [isBulkTaxModalOpen, setIsBulkTaxModalOpen] = useState(false);
+  const [bulkTaxPercentage, setBulkTaxPercentage] = useState("0");
+  const [isBulkTaxUpdating, setIsBulkTaxUpdating] = useState(false);
   const [searchedMaterials, setSearchedMaterials] = useState([]);
   const [detailSearchedMaterials, setDetailSearchedMaterials] = useState([]);
   const [catalogHasSearched, setCatalogHasSearched] = useState(false);
@@ -2619,6 +2622,61 @@ function processedMealsManufacturingCost() {
     },
   ];
 
+  const updateBulkTaxPercentage = async () => {
+    const value = Number(bulkTaxPercentage);
+
+    if (!Number.isFinite(value) || value < 0) {
+      alert("أدخل نسبة ضريبة صحيحة ولا تقل عن صفر");
+      return;
+    }
+
+    const confirmed = window.confirm(
+      `سيتم تحديث نسبة الضريبة إلى ${value}% لجميع المنتجات المصنعة غير الدواجن. لن يتم تغيير أي تكلفة أو مكونات. هل تريد المتابعة؟`,
+    );
+    if (!confirmed) return;
+
+    setIsBulkTaxUpdating(true);
+    try {
+      const result = await requestData(
+        "processedMeals-manufacturing-cost/products/bulk-tax",
+        "POST",
+        { taxPercentage: value },
+      );
+
+      const updatedCount = Number(
+        result?.updatedCount ?? result?.data?.updatedCount ?? 0,
+      );
+
+      setProducts((previous) =>
+        previous.map((product) => ({
+          ...product,
+          taxPercentage:
+            String(product.manufacturingType || "").trim().toLowerCase() === "poultry"
+              ? product.taxPercentage
+              : value,
+        })),
+      );
+
+      if (
+        selectedProductDetails &&
+        String(selectedProductDetails.manufacturingType || "").trim().toLowerCase() !== "poultry"
+      ) {
+        setSelectedProductDetails((previous) =>
+          previous ? { ...previous, taxPercentage: value } : previous,
+        );
+        setDetailTaxPercentage(String(value));
+      }
+
+      setIsBulkTaxModalOpen(false);
+      alert(`تم تحديث نسبة الضريبة بنجاح لـ ${updatedCount} منتجًا مصنعًا (باستثناء الدواجن).`);
+    } catch (error) {
+      console.error("Bulk tax percentage update failed:", error);
+      alert(error.message || "تعذر تحديث نسبة الضريبة للمنتجات المصنعة");
+    } finally {
+      setIsBulkTaxUpdating(false);
+    }
+  };
+
   const exportProcessedMealsExchangeCost = async () => {
     if (!exchangeExportDate) return alert("حدد تاريخ أولاً");
 
@@ -2682,6 +2740,77 @@ function processedMealsManufacturingCost() {
   return (
     <>
       {pageHeader}
+
+      {isBulkTaxModalOpen && (
+        <div className="fixed inset-0 z-120 flex items-center justify-center bg-slate-950/60 p-4">
+          <section
+            dir="rtl"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="bulk-tax-modal-title"
+            className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-2xl"
+          >
+            <div className="mb-5 flex items-start justify-between gap-3">
+              <div>
+                <h2 id="bulk-tax-modal-title" className="text-xl font-extrabold text-slate-800">
+                  تعديل نسبة الضريبة لجميع المنتجات
+                </h2>
+                <p className="mt-2 text-sm leading-6 text-slate-500">
+                  سيتم تطبيق النسبة على أحدث وصفة نشطة لكل منتج مصنع، مع استبعاد منتجات الدواجن.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsBulkTaxModalOpen(false)}
+                disabled={isBulkTaxUpdating}
+                className="rounded-lg px-3 py-1 text-xl text-slate-400 hover:bg-slate-100"
+                aria-label="إغلاق"
+              >
+                ×
+              </button>
+            </div>
+
+            <label className="block text-sm font-bold text-slate-700">
+              نسبة الضريبة (%)
+              <input
+                type="number"
+                min="0"
+                step="0.01"
+                inputMode="decimal"
+                value={bulkTaxPercentage}
+                onChange={(event) => setBulkTaxPercentage(event.target.value)}
+                className={`${inputClass} mt-2`}
+                placeholder="مثال: 14"
+                disabled={isBulkTaxUpdating}
+              />
+            </label>
+
+            <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm leading-6 text-amber-800">
+              تنبيه: هذا الإجراء يغيّر حقل TaxPercentage فقط. لن يعيد حساب تكلفة التصنيع، ولن يغيّر الخامات أو التعبئة أو مبلغ الخدمة.
+            </div>
+
+            <div className="mt-6 flex flex-wrap justify-end gap-3">
+              <button
+                type="button"
+                onClick={() => setIsBulkTaxModalOpen(false)}
+                disabled={isBulkTaxUpdating}
+                className="rounded-xl border border-slate-300 px-5 py-2.5 text-sm font-bold text-slate-600 hover:bg-slate-50 disabled:opacity-50"
+              >
+                إلغاء
+              </button>
+              <button
+                type="button"
+                onClick={updateBulkTaxPercentage}
+                disabled={isBulkTaxUpdating || bulkTaxPercentage.trim() === ""}
+                className="rounded-xl bg-violet-600 px-5 py-2.5 text-sm font-bold text-white hover:bg-violet-700 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {isBulkTaxUpdating ? "جارٍ تحديث الضريبة..." : "تطبيق على كل المنتجات"}
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
+
       <main
         dir="rtl"
         className="min-h-screen bg-slate-100 px-3 py-6 md:px-6 md:py-8"
@@ -2707,6 +2836,16 @@ function processedMealsManufacturingCost() {
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setBulkTaxPercentage("0");
+                  setIsBulkTaxModalOpen(true);
+                }}
+                className="inline-flex w-fit items-center justify-center gap-2 rounded-xl bg-violet-600 px-5 py-3 text-sm font-bold text-white shadow-sm transition hover:bg-violet-700"
+              >
+                تعديل ضريبة كل المنتجات
+              </button>
               <label className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-600 shadow-sm">
                 <span>تاريخ التنفيذ</span>
                 <input
