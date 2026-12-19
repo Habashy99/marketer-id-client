@@ -455,7 +455,6 @@ export default function FishProfitMargins() {
   }, [itemean]);
 
   // تصدير جميع الكارتات التي تم تسجيل تكلفتها اليوم.
-  // لا يعتمد على رقم الكارتة أو البيانات المحملة على الشاشة.
   const exportChangedPrices = async () => {
     if (exporting || saving || loadingData) return;
 
@@ -783,6 +782,20 @@ export default function FishProfitMargins() {
                   }}
                   disabled={loadingData || saving || exporting}
                 />
+
+                {/* اسم الصنف أسفل رقم الكارتة */}
+                {selectedCard?.itemName &&
+                  selectedCard.itemName !== "—" && (
+                    <div className="mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-cyan-100 bg-cyan-50 px-4 py-3">
+                      <span className="text-sm font-bold text-cyan-700">
+                        اسم الصنف:
+                      </span>
+
+                      <span className="text-sm font-black text-slate-800">
+                        {selectedCard.itemName}
+                      </span>
+                    </div>
+                  )}
               </div>
 
               <button
