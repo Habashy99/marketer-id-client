@@ -75,7 +75,7 @@ const getBarcode = (row) => cleanText(row?.Barcode ?? row?.barcode);
 const getFlavour = (row) =>
   cleanText(row?.Flavour ?? row?.flavour ?? row?.Flavor ?? row?.flavor);
 
-// التقريب لأعلى إلى أقرب مضاعف من 5 أو 10، مع دعم عدم التقريب.
+// حساب سعر البيع مع التقريب لأعلى.
 const calculateSellingPrice = (
   cost,
   margin,
@@ -172,21 +172,49 @@ export default function FishProfitMargins() {
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
 
-  // تعديل هامش الربح أو المبلغ الإضافي.
+  // تعديل الهوامش والمبالغ الإضافية والتقريب.
+  // أول خانة في هامش الربح فقط تعمم النسبة على الجميع.
   const updateMargin = useCallback(
     (barcode, category, field, value) => {
-      setMarginsByBarcode((previous) => ({
-        ...previous,
-        [barcode]: {
+      setMarginsByBarcode((previous) => {
+        const updated = { ...previous };
+
+        const isMainMarginInput =
+          field === "marginPercentage" &&
+          barcode === barcodeItems[0]?.barcode &&
+          category === SELLING_CATEGORIES[0];
+
+        // تعميم هامش الربح فقط.
+        if (isMainMarginInput) {
+          barcodeItems.forEach((item) => {
+            updated[item.barcode] = {
+              ...previous[item.barcode],
+            };
+
+            SELLING_CATEGORIES.forEach((sellingCategory) => {
+              updated[item.barcode][sellingCategory] = {
+                ...previous[item.barcode]?.[sellingCategory],
+                marginPercentage: value,
+              };
+            });
+          });
+
+          return updated;
+        }
+
+        // باقي الخانات مستقلة تمامًا.
+        updated[barcode] = {
           ...previous[barcode],
           [category]: {
             ...previous[barcode]?.[category],
             [field]: value,
           },
-        },
-      }));
+        };
+
+        return updated;
+      });
     },
-    [],
+    [barcodeItems],
   );
 
   // تحميل بيانات الكارتة والباركودات.
@@ -981,7 +1009,7 @@ export default function FishProfitMargins() {
                     </h2>
 
                     <p className="mt-1 text-sm text-slate-500">
-                      كل باركود له هامش ربح ومبلغ إضافي مستقل لكل فئة بيع.
+                      أول خانة لهامش الربح تعمم النسبة على جميع الباركودات وفئات البيع، ويمكن تعديل أي خانة بعدها بشكل مستقل.
                     </p>
                   </div>
 
@@ -994,6 +1022,7 @@ export default function FishProfitMargins() {
                   يتم ربط باركود الجزل بباركود السمكة الكاملة المسجل في مجموعات الربط.
                   التكلفة القديمة تظهر قبل التكلفة المعتمدة، وسعر البيع القديم مأخوذ
                   من Retail، ويتم حساب سعر البيع الجديد على أساس التكلفة المعتمدة.
+                  التعميم يطبق على هامش الربح فقط، ولا يؤثر على المبلغ الإضافي أو التقريب.
                 </div>
 
                 <div className="overflow-x-auto">
