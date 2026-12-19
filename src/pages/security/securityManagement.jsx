@@ -965,6 +965,18 @@ export default function SecurityManagement() {
     }
   }
 
+  async function loadNextPermitNumber() {
+    const data = await requestData("security/permits/next-number");
+    const nextNumber = String(data?.permit_number ?? "");
+    if (nextNumber) {
+      setForm((previous) => ({
+        ...previous,
+        permit_number: previous.permit_number || nextNumber,
+      }));
+    }
+    return nextNumber;
+  }
+
   /* ------------------------------------------------------------------------ */
   /* Create Modal                                                             */
   /* ------------------------------------------------------------------------ */
@@ -991,6 +1003,10 @@ export default function SecurityManagement() {
     setError("");
     setSuccess("");
     setModalOpen(true);
+    loadNextPermitNumber().catch((err) => {
+      console.error("Load next permit number error:", err);
+      setFormError(err.message || "تعذر تجهيز رقم التصريح التالي.");
+    });
   }
 
   /* ------------------------------------------------------------------------ */
@@ -1075,7 +1091,7 @@ export default function SecurityManagement() {
       throw new Error("معرّف الشخص غير موجود لإضافة التصريح.");
     }
 
-    await requestData(
+    return requestData(
       `security/${encodeURIComponent(personId)}/permits`,
       "POST",
       buildPermitPayload(),
@@ -1214,6 +1230,10 @@ export default function SecurityManagement() {
         permit_number: "",
         permit_issue_date: "",
       }));
+      loadNextPermitNumber().catch((err) => {
+        console.error("Load next permit number error:", err);
+        setFormError(err.message || "تعذر تجهيز رقم التصريح التالي.");
+      });
     }
   }
 
@@ -1264,8 +1284,8 @@ export default function SecurityManagement() {
   }
 
   function validatePermitForm() {
-    if (!form.permit_number.trim()) {
-      return "يرجى إدخال رقم التصريح.";
+    if (!/^\d{1,50}$/.test(String(form.permit_number || "").trim())) {
+      return "يرجى إدخال رقم تصريح صحيح (أرقام فقط).";
     }
 
     if (!form.permit_issue_date) {
@@ -1288,8 +1308,7 @@ export default function SecurityManagement() {
   }
 
   function validateCreatePermitForm() {
-    const hasPermitData =
-      form.permit_number.trim() !== "" || form.permit_issue_date !== "";
+    const hasPermitData = form.permit_issue_date !== "";
 
     if (!hasPermitData) return "";
 
@@ -1347,7 +1366,6 @@ export default function SecurityManagement() {
   function buildPermitPayload() {
     return {
       permit_number: form.permit_number.trim() || null,
-
       permit_issue_date: form.permit_issue_date || null,
 
       permit_notes: form.notes.trim() || null,
@@ -1387,7 +1405,7 @@ export default function SecurityManagement() {
       buildPermitPayload(),
     );
 
-    setSuccess("تم تعديل التصريح بنجاح.");
+    setSuccess("تم تعديل التصريح بنجاح. رقم التصريح لم يتغير.");
   }
 
   async function updatePerson() {
@@ -1417,9 +1435,13 @@ export default function SecurityManagement() {
       ...buildPermitPayload(),
     };
 
-    await requestData("security", "POST", payload);
+    const result = await requestData("security", "POST", payload);
 
-    setSuccess("تمت إضافة العميل والبيانات المرتبطة به بنجاح.");
+    setSuccess(
+      result?.permit_number
+        ? `تمت إضافة العميل بنجاح. رقم التصريح الجديد: ${result.permit_number}`
+        : "تمت إضافة العميل والبيانات المرتبطة به بنجاح.",
+    );
   }
 
   /* ------------------------------------------------------------------------ */
@@ -1491,15 +1513,20 @@ export default function SecurityManagement() {
           addedItems.push("الواقعة");
         }
 
+        let generatedPermitNumber = null;
+
         if (addPermitEnabled) {
-          await addPermitToPerson(personId);
+          const permitResult = await addPermitToPerson(personId);
+          generatedPermitNumber = permitResult?.permit_number ?? null;
           addedItems.push("التصريح");
         }
 
         setSuccess(
-          addedItems.length
-            ? `تم تعديل بيانات الشخص وإضافة ${addedItems.join(" و")} بنجاح.`
-            : "تم تعديل بيانات الشخص بنجاح.",
+          generatedPermitNumber
+            ? `تم تعديل بيانات الشخص وإضافة التصريح بنجاح. رقم التصريح الجديد: ${generatedPermitNumber}`
+            : addedItems.length
+              ? `تم تعديل بيانات الشخص وإضافة ${addedItems.join(" و")} بنجاح.`
+              : "تم تعديل بيانات الشخص بنجاح.",
         );
 
       } else {
@@ -3159,7 +3186,7 @@ export default function SecurityManagement() {
                         </h3>
 
                         <p className="mt-1 text-xs text-gray-500">
-                          بيانات التصريح تشمل رقم التصريح وتاريخ إصداره فقط.
+                          يتم اقتراح الرقم التالي تلقائيًا، ويمكنك تعديله قبل الحفظ.
                         </p>
                       </div>
                     </div>
@@ -3167,9 +3194,11 @@ export default function SecurityManagement() {
                     <FormField label="رقم التصريح" required>
                       <input
                         name="permit_number"
+                        type="text"
+                        inputMode="numeric"
                         value={form.permit_number}
                         onChange={handleChange}
-                        placeholder="رقم التصريح"
+                        placeholder="أدخل رقم التصريح"
                         className="form-input"
                       />
                     </FormField>
