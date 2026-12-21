@@ -86,6 +86,31 @@ const formatPrice = (value) =>
         maximumFractionDigits: 3,
       });
 
+// يقبل الباركودات المرتبطة سواء رجعت من SQL كمصفوفة أو كنص مفصول بفواصل.
+const normalizeBarcodeList = (value) => {
+  const values = Array.isArray(value)
+    ? value
+    : typeof value === "string"
+      ? value.split(/[,;\n]+/)
+      : value == null
+        ? []
+        : [value];
+
+  return [...new Set(
+    values
+      .map((barcode) => String(barcode ?? "").trim())
+      .filter(Boolean),
+  )];
+};
+
+const getFilletBarcodes = (row) =>
+  normalizeBarcodeList(
+    row?.FilletBarcodes ??
+      row?.filletBarcodes ??
+      row?.FilletBarcode ??
+      row?.filletBarcode,
+  );
+
 const formatDateTime = (value) => {
   if (!value) return "—";
 
@@ -490,7 +515,9 @@ const FishInitialCost = () => {
       setMarginLoading(true);
       try {
         const marginResponse = await sendHttpReq(
-          `fish-profit-margins/${encodeURIComponent(cleanIteamean)}?fishTypeCode=${encodeURIComponent(resolvedType)}`,
+          // صفحة هوامش السمك تحفظ سجلات FishProfitMargins على النوع normal
+          // حتى عند استخدام باركودات الجزل التابعة للسمكة الكاملة.
+          `fish-profit-margins/${encodeURIComponent(cleanIteamean)}?fishTypeCode=normal`, 
           "GET",
         );
         const marginData = unwrapResponse(marginResponse);
@@ -582,8 +609,20 @@ const FishInitialCost = () => {
         } — عدد التفاصيل: ${data.savedCount}`,
       );
 
-      // تحديث السجل بعد نجاح الحفظ
+      // تحديث السجل بعد نجاح الحفظ، ثم تجهيز النموذج لكارتة جديدة.
       await loadAllHistory(1);
+
+      setIteamean("");
+      setCostCount("0");
+      setCostInputs(["", "", ""]);
+      setCostNotes(["", "", ""]);
+      setResult(null);
+      setMarginRows([]);
+      setMarginLoading(false);
+      setCardSearch("");
+      setMarginCards([]);
+      setShowCardResults(false);
+      setShowAvailable(false);
     } catch (requestError) {
       console.error("save fish cost batch:", requestError);
 
@@ -681,7 +720,7 @@ const FishInitialCost = () => {
         dir="rtl"
         className="min-h-screen bg-slate-100 px-3 py-5 sm:px-6 lg:px-8"
       >
-        <div className="mx-auto max-w-7xl">
+        <div className="mx-auto max-w-[1600px]">
           {/* Header */}
           <div className="mb-6 flex flex-col justify-between gap-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:flex-row sm:items-center sm:p-6">
             <div className="flex items-center gap-4">
@@ -1048,7 +1087,8 @@ const FishInitialCost = () => {
                     <table className="min-w-300 w-full text-right text-sm">
                       <thead className="bg-slate-50 text-xs font-extrabold text-slate-600">
                         <tr>
-                          <th className="px-4 py-3">الباركود المختار</th>
+                          <th className="px-4 py-3">الباركود المختار (كامل)</th>
+                          <th className="px-4 py-3">باركود الجزل المرتبط</th>
                           <th className="px-4 py-3">تكلفة قديمة</th>
                           <th className="px-4 py-3">سعر بيع قديم</th>
                           <th className="px-4 py-3">تكلفة جديدة</th>
@@ -1060,29 +1100,65 @@ const FishInitialCost = () => {
 
                       <tbody className="divide-y divide-slate-100">
                         {selectedRows.map((row, index) => {
-                          const barcodeMargins = marginRows.filter(
-                            (margin) =>
-                              String(margin.Barcode ?? margin.barcode ?? "").trim() ===
-                              String(row.Barcode ?? "").trim(),
+                          const filletBarcodes = getFilletBarcodes(row);
+                          const priceBarcodes = filletBarcodes.length
+                            ? filletBarcodes
+                            : [String(row.Barcode ?? row.barcode ?? "").trim()].filter(Boolean);
+
+                          const barcodeMargins = marginRows.filter((margin) =>
+                            priceBarcodes.includes(
+                              String(margin.Barcode ?? margin.barcode ?? "").trim(),
+                            ),
                           );
 
                           const newSellingPrices = SELLING_CATEGORIES.map((category) => {
-                            const savedMargin = barcodeMargins.find(
-                              (margin) =>
-                                (margin.SellingCategory ?? margin.sellingCategory) === category,
-                            );
+                            let categoryMargins = priceBarcodes.map((barcode) => {
+                              const savedMargin = barcodeMargins.find(
+                                (margin) =>
+                                  String(margin.Barcode ?? margin.barcode ?? "").trim() === barcode &&
+                                  (margin.SellingCategory ?? margin.sellingCategory) === category,
+                              );
 
-                            if (!savedMargin) return { category, price: null };
+                              return {
+                                barcode,
+                                price: savedMargin
+                                  ? calculateSellingPrice(
+                                      row.RequestedCost,
+                                      savedMargin.MarginPercentage ?? savedMargin.marginPercentage,
+                                      savedMargin.AdditionalAmount ?? savedMargin.additionalAmount,
+                                      savedMargin.RoundingType ?? savedMargin.roundingType ?? "5",
+                                    )
+                                  : null,
+                              };
+                            });
 
-                            return {
-                              category,
-                              price: calculateSellingPrice(
-                                row.RequestedCost,
-                                savedMargin.MarginPercentage ?? savedMargin.marginPercentage,
-                                savedMargin.AdditionalAmount ?? savedMargin.additionalAmount,
-                                savedMargin.RoundingType ?? savedMargin.roundingType ?? "5",
-                              ),
-                            };
+                            // في حالة عدم وجود هوامش للجزل، نستخدم هامش الباركود الكامل
+                            // إن كان محفوظًا بدل عرض عدم وجود هامش رغم وجود إعداد صالح.
+                            if (
+                              categoryMargins.every((item) => item.price === null) &&
+                              filletBarcodes.length
+                            ) {
+                              const fullBarcode = String(row.Barcode ?? row.barcode ?? "").trim();
+                              const fullMargin = marginRows.find(
+                                (margin) =>
+                                  String(margin.Barcode ?? margin.barcode ?? "").trim() === fullBarcode &&
+                                  (margin.SellingCategory ?? margin.sellingCategory) === category,
+                              );
+
+                              if (fullMargin) {
+                                categoryMargins = [{
+                                  barcode: fullBarcode,
+                                  price: calculateSellingPrice(
+                                    row.RequestedCost,
+                                    fullMargin.MarginPercentage ?? fullMargin.marginPercentage,
+                                    fullMargin.AdditionalAmount ?? fullMargin.additionalAmount,
+                                    fullMargin.RoundingType ?? fullMargin.roundingType ?? "5",
+                                  ),
+                                }];
+                              }
+                            }
+
+                            return { category, prices: categoryMargins };
                           });
 
                           return (
@@ -1094,12 +1170,26 @@ const FishInitialCost = () => {
                                 {row.Barcode}
                               </td>
 
-                              <td className="whitespace-nowrap px-4 py-3 font-bold text-slate-800">
-                                {formatPrice(row.CostPrice)}
+                              <td className="min-w-40 px-4 py-3">
+                                {getFilletBarcodes(row).length ? (
+                                  <div className="flex flex-col gap-1">
+                                    {getFilletBarcodes(row).map((barcode) => (
+                                      <span key={barcode} dir="ltr" className="font-mono text-xs font-bold text-indigo-700">
+                                        {barcode}
+                                      </span>
+                                    ))}
+                                  </div>
+                                ) : (
+                                  <span className="text-slate-400">—</span>
+                                )}
                               </td>
 
                               <td className="whitespace-nowrap px-4 py-3 font-bold text-slate-800">
-                                {formatPrice(row.RetailPrice)}
+                                {formatPrice(row.CostPrice ?? row.costPrice)}
+                              </td>
+
+                              <td className="whitespace-nowrap px-4 py-3 font-bold text-slate-800">
+                                {formatPrice(row.RetailPrice ?? row.retailPrice ?? row.Retailprice)}
                               </td>
 
                               <td className="whitespace-nowrap px-4 py-3 font-extrabold text-cyan-700">
@@ -1111,12 +1201,19 @@ const FishInitialCost = () => {
                                   <span className="text-xs text-slate-400">جاري تحميل الهوامش...</span>
                                 ) : (
                                   <div className="flex flex-col gap-1.5">
-                                    {newSellingPrices.map(({ category, price }) => (
-                                      <div key={category} className="flex items-center justify-between gap-3 text-xs">
-                                        <span className="text-slate-500">{category}</span>
-                                        <span className="font-extrabold text-emerald-700">
-                                          {price === null ? "لا يوجد هامش" : formatPrice(price)}
-                                        </span>
+                                    {newSellingPrices.map(({ category, prices }) => (
+                                      <div key={category} className="border-b border-slate-100 pb-1.5 last:border-0">
+                                        <div className="mb-1 text-xs font-bold text-slate-500">{category}</div>
+                                        <div className="flex flex-col gap-1">
+                                          {prices.map(({ barcode, price }) => (
+                                            <div key={`${category}-${barcode}`} className="flex items-center justify-between gap-3 text-xs">
+                                              <span dir="ltr" className="font-mono text-slate-500">{barcode}</span>
+                                              <span className="font-extrabold text-emerald-700">
+                                                {price === null ? "لا يوجد هامش" : formatPrice(price)}
+                                              </span>
+                                            </div>
+                                          ))}
+                                        </div>
                                       </div>
                                     ))}
                                   </div>
@@ -1410,7 +1507,8 @@ const FishInitialCost = () => {
                     <th className="px-4 py-3">اسم الصنف</th>
                     <th className="px-4 py-3">نوع السمك</th>
                     <th className="px-4 py-3">رقم التكلفة</th>
-                    <th className="px-4 py-3">الباركود</th>
+                    <th className="px-4 py-3">باركود السمكة الكاملة</th>
+                    <th className="px-4 py-3">باركود الجزل المرتبط</th>
                     <th className="px-4 py-3">التكلفة القديمة</th>
                     <th className="px-4 py-3">التكلفة الجديدة</th>
                     <th className="px-4 py-3">نوع الاختيار</th>
@@ -1424,7 +1522,7 @@ const FishInitialCost = () => {
                   {historyLoading && !historyRows.length && (
                     <tr>
                       <td
-                        colSpan={13}
+                        colSpan={14}
                         className="px-4 py-12 text-center font-semibold text-slate-500"
                       >
                         جاري تحميل سجل التكاليف...
@@ -1435,7 +1533,7 @@ const FishInitialCost = () => {
                   {!historyLoading && !historyRows.length && !historyError && (
                     <tr>
                       <td
-                        colSpan={13}
+                        colSpan={14}
                         className="px-4 py-12 text-center text-slate-500"
                       >
                         لا توجد تكاليف مسجلة في الفترة المحددة.
@@ -1485,6 +1583,20 @@ const FishInitialCost = () => {
                         className="px-4 py-3 font-mono font-bold text-slate-800"
                       >
                         {row.Barcode ?? "—"}
+                      </td>
+
+                      <td className="min-w-40 px-4 py-3">
+                        {getFilletBarcodes(row).length ? (
+                          <div className="flex flex-col gap-1">
+                            {getFilletBarcodes(row).map((barcode) => (
+                              <span key={barcode} dir="ltr" className="font-mono text-xs font-bold text-indigo-700">
+                                {barcode}
+                              </span>
+                            ))}
+                          </div>
+                        ) : (
+                          <span className="text-slate-400">—</span>
+                        )}
                       </td>
 
                       <td className="px-4 py-3 text-slate-600">
