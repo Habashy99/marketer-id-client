@@ -1,5 +1,4 @@
-
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import Header from "../../../components/header";
 import { sendHttpReq } from "../../../lib/httpHandler";
@@ -46,32 +45,51 @@ const getArray = (value) => {
   if (Array.isArray(value)) return value;
   if (Array.isArray(value?.recordset)) return value.recordset;
   if (Array.isArray(value?.data)) return value.data;
+  if (Array.isArray(value?.groups)) return value.groups;
   return [];
 };
 
 const cleanText = (value) => String(value ?? "").trim();
 
-const getBarcode = (item) =>
-  cleanText(item?.Barcode ?? item?.barcode);
+const getBarcode = (item) => {
+  if (typeof item === "string" || typeof item === "number") {
+    return cleanText(item);
+  }
+
+  return cleanText(item?.Barcode ?? item?.barcode);
+};
 
 const getBarcodeName = (item) =>
   cleanText(
     item?.ProductName ??
       item?.productName ??
+      item?.ItemName ??
+      item?.itemName ??
       item?.Name ??
-      item?.name,
+      item?.name ??
+      item?.fullProductName ??
+      item?.filletProductName,
   );
 
 const getFlavour = (item) =>
-  cleanText(
-    item?.Flavour ??
-      item?.flavour ??
-      item?.Flavor ??
-      item?.flavor,
-  );
+  cleanText(item?.Flavour ?? item?.flavour ?? item?.Flavor ?? item?.flavor);
+
+const getCostPrice = (item) =>
+  item?.CostPrice ??
+  item?.costPrice ??
+  item?.fullCostPrice ??
+  item?.filletCostPrice;
+
+const getRetailPrice = (item) =>
+  item?.RetailPrice ??
+  item?.retailPrice ??
+  item?.fullRetailPrice ??
+  item?.filletRetailPrice;
 
 const formatPrice = (value) => {
-  if (value === null || value === undefined || value === "") return "—";
+  if (value === null || value === undefined || value === "") {
+    return "—";
+  }
 
   const number = Number(value);
 
@@ -89,12 +107,64 @@ const createEmptyGroup = () => ({
   filletBarcodes: [],
 });
 
+const formatGroups = (rows) =>
+  rows
+    .map((group, index) => {
+      const fullItem =
+        group.fullItem ??
+        group.fullProduct ??
+        group.FullItem ??
+        group.FullProduct ??
+        group.fullBarcodeItem ??
+        null;
+
+      const rawFullBarcode =
+        group.fullBarcode ??
+        group.FullBarcode ??
+        group.full_barcode ??
+        fullItem;
+
+      const rawFillets =
+        group.filletBarcodes ??
+        group.FilletBarcodes ??
+        group.fillets ??
+        group.Fillets ??
+        [];
+
+      const filletItems = getArray(rawFillets).map((item) => {
+        if (typeof item === "string" || typeof item === "number") {
+          return {
+            barcode: cleanText(item),
+            item: null,
+          };
+        }
+
+        return {
+          barcode: getBarcode(item),
+          item,
+        };
+      });
+
+      return {
+        localId: `all-${group.id ?? group.ID ?? index}`,
+        fullBarcode: getBarcode(rawFullBarcode),
+        fullItem: typeof fullItem === "object" ? fullItem : null,
+        filletBarcodes: filletItems.map((item) => item.barcode).filter(Boolean),
+        filletItems,
+      };
+    })
+    .filter((group) => group.fullBarcode);
+
 export default function FishBarcodeGroups() {
   const navigate = useNavigate();
 
   const [itemean, setIteamean] = useState("");
   const [barcodes, setBarcodes] = useState([]);
   const [groups, setGroups] = useState([]);
+
+  // جميع روابط الكامل والجزل، مستقلة عن الكارتة المختارة
+  const [allGroups, setAllGroups] = useState([]);
+  const [loadingAllGroups, setLoadingAllGroups] = useState(true);
 
   const [loading, setLoading] = useState(false);
   const [savingGroups, setSavingGroups] = useState(false);
@@ -103,43 +173,82 @@ export default function FishBarcodeGroups() {
 
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
+  const [allGroupsError, setAllGroupsError] = useState("");
+
+  const barcodeMap = useMemo(
+    () => new Map(barcodes.map((item) => [getBarcode(item), item])),
+    [barcodes],
+  );
 
   const usedFullBarcodes = useMemo(
     () =>
       new Set(
-        groups
-          .map((group) => cleanText(group.fullBarcode))
-          .filter(Boolean),
+        groups.map((group) => cleanText(group.fullBarcode)).filter(Boolean),
       ),
     [groups],
   );
 
   const usedFilletBarcodes = useMemo(
     () =>
-      new Set(
-        groups.flatMap((group) =>
-          group.filletBarcodes.map(cleanText),
-        ),
-      ),
+      new Set(groups.flatMap((group) => group.filletBarcodes.map(cleanText))),
     [groups],
   );
 
   const totalFilletBarcodes = useMemo(
     () =>
-      groups.reduce(
-        (total, group) => total + group.filletBarcodes.length,
-        0,
-      ),
+      groups.reduce((total, group) => total + group.filletBarcodes.length, 0),
     [groups],
   );
 
   const totalFullBarcodes = usedFullBarcodes.size;
 
+  const allTotalFillets = useMemo(
+    () =>
+      allGroups.reduce(
+        (total, group) => total + group.filletBarcodes.length,
+        0,
+      ),
+    [allGroups],
+  );
+
   const getRequestError = (data, fallback) =>
     data?.message || data?.error || fallback;
 
   /* ---------------------------------------------------------------------- */
-  /* Load card barcodes and saved groups                                    */
+  /* تحميل جميع روابط الكامل والجزل عند فتح الصفحة                          */
+  /* ---------------------------------------------------------------------- */
+
+  const loadAllGroups = async () => {
+    setLoadingAllGroups(true);
+    setAllGroupsError("");
+
+    try {
+      const response = await sendHttpReq(API_GROUPS, "GET");
+      const data = unwrapResponse(response);
+
+      if (data?.success === false) {
+        throw new Error(
+          getRequestError(data, "تعذر تحميل روابط السمك الكامل والجزل."),
+        );
+      }
+
+      const rows = getArray(data?.groups ?? data);
+      setAllGroups(formatGroups(rows));
+    } catch (err) {
+      console.error("Load all fish barcode groups error:", err);
+      setAllGroups([]);
+      setAllGroupsError(err.message || "حدث خطأ أثناء تحميل روابط الأصناف.");
+    } finally {
+      setLoadingAllGroups(false);
+    }
+  };
+
+  useEffect(() => {
+    loadAllGroups();
+  }, []);
+
+  /* ---------------------------------------------------------------------- */
+  /* تحميل باركودات كارتة محددة للتعديل                                     */
   /* ---------------------------------------------------------------------- */
 
   const loadCardData = async () => {
@@ -165,10 +274,7 @@ export default function FishBarcodeGroups() {
           `${API_GROUPS}/${encodeURIComponent(card)}/selection`,
           "GET",
         ),
-        sendHttpReq(
-          `${API_GROUPS}/${encodeURIComponent(card)}`,
-          "GET",
-        ),
+        sendHttpReq(`${API_GROUPS}/${encodeURIComponent(card)}`, "GET"),
       ]);
 
       const selectionData = unwrapResponse(selectionResponse);
@@ -176,19 +282,13 @@ export default function FishBarcodeGroups() {
 
       if (selectionData?.success === false) {
         throw new Error(
-          getRequestError(
-            selectionData,
-            "تعذر تحميل باركودات الكارتة.",
-          ),
+          getRequestError(selectionData, "تعذر تحميل باركودات الكارتة."),
         );
       }
 
       if (savedData?.success === false) {
         throw new Error(
-          getRequestError(
-            savedData,
-            "تعذر تحميل روابط الكامل والجزل.",
-          ),
+          getRequestError(savedData, "تعذر تحميل روابط الكامل والجزل."),
         );
       }
 
@@ -196,9 +296,7 @@ export default function FishBarcodeGroups() {
       const savedGroups = getArray(savedData?.groups);
 
       if (!barcodeRows.length) {
-        throw new Error(
-          "لا توجد باركودات مفتوحة للبيع لهذه الكارتة.",
-        );
+        throw new Error("لا توجد باركودات مفتوحة للبيع لهذه الكارتة.");
       }
 
       const availableBarcodeSet = new Set(
@@ -208,15 +306,14 @@ export default function FishBarcodeGroups() {
       const formattedGroups = savedGroups
         .map((group) => ({
           localId: `saved-${group.id}`,
-          fullBarcode: cleanText(group.fullBarcode),
-          filletBarcodes: getArray(group.filletBarcodes)
-            .map(cleanText)
+          fullBarcode: getBarcode(group.fullBarcode ?? group.FullBarcode),
+          filletBarcodes: getArray(group.filletBarcodes ?? group.FilletBarcodes)
+            .map((item) => getBarcode(item))
             .filter((barcode) => availableBarcodeSet.has(barcode)),
         }))
         .filter(
           (group) =>
-            group.fullBarcode &&
-            availableBarcodeSet.has(group.fullBarcode),
+            group.fullBarcode && availableBarcodeSet.has(group.fullBarcode),
         );
 
       setIteamean(card);
@@ -232,7 +329,7 @@ export default function FishBarcodeGroups() {
   };
 
   /* ---------------------------------------------------------------------- */
-  /* Add / remove groups                                                    */
+  /* إضافة وحذف وتعديل مجموعات الربط                                        */
   /* ---------------------------------------------------------------------- */
 
   const addGroup = () => {
@@ -240,10 +337,7 @@ export default function FishBarcodeGroups() {
     setSuccess("");
     setGroupsDirty(true);
 
-    setGroups((current) => [
-      ...current,
-      createEmptyGroup(),
-    ]);
+    setGroups((current) => [...current, createEmptyGroup()]);
   };
 
   const removeGroup = (localId) => {
@@ -302,7 +396,7 @@ export default function FishBarcodeGroups() {
   };
 
   /* ---------------------------------------------------------------------- */
-  /* Save mappings                                                          */
+  /* تحديث جميع الروابط بعد الحفظ                                           */
   /* ---------------------------------------------------------------------- */
 
   const loadSavedGroups = async () => {
@@ -316,14 +410,10 @@ export default function FishBarcodeGroups() {
     const data = unwrapResponse(response);
 
     if (data?.success === false) {
-      throw new Error(
-        data.message || "تم الحفظ ولكن تعذر تحديث بيانات الربط.",
-      );
+      throw new Error(data.message || "تم الحفظ ولكن تعذر تحديث بيانات الربط.");
     }
 
-    const availableBarcodeSet = new Set(
-      barcodes.map(getBarcode),
-    );
+    const availableBarcodeSet = new Set(barcodes.map(getBarcode));
 
     const savedGroups = getArray(data?.groups);
 
@@ -331,18 +421,23 @@ export default function FishBarcodeGroups() {
       savedGroups
         .map((group) => ({
           localId: `saved-${group.id}`,
-          fullBarcode: cleanText(group.fullBarcode),
-          filletBarcodes: getArray(group.filletBarcodes)
-            .map(cleanText)
+          fullBarcode: getBarcode(group.fullBarcode ?? group.FullBarcode),
+          filletBarcodes: getArray(group.filletBarcodes ?? group.FilletBarcodes)
+            .map((item) => getBarcode(item))
             .filter((barcode) => availableBarcodeSet.has(barcode)),
         }))
         .filter(
           (group) =>
-            group.fullBarcode &&
-            availableBarcodeSet.has(group.fullBarcode),
+            group.fullBarcode && availableBarcodeSet.has(group.fullBarcode),
         ),
     );
+
+    await loadAllGroups();
   };
+
+  /* ---------------------------------------------------------------------- */
+  /* حفظ مجموعات الربط                                                      */
+  /* ---------------------------------------------------------------------- */
 
   const saveGroups = async () => {
     setError("");
@@ -355,8 +450,7 @@ export default function FishBarcodeGroups() {
 
     const validGroups = groups.filter(
       (group) =>
-        cleanText(group.fullBarcode) &&
-        group.filletBarcodes.length > 0,
+        cleanText(group.fullBarcode) && group.filletBarcodes.length > 0,
     );
 
     const usedFull = new Set();
@@ -374,9 +468,7 @@ export default function FishBarcodeGroups() {
 
       for (const barcode of group.filletBarcodes) {
         if (usedFillet.has(barcode)) {
-          setError(
-            `باركود الجزل ${barcode} مرتبط بأكثر من باركود كامل.`,
-          );
+          setError(`باركود الجزل ${barcode} مرتبط بأكثر من باركود كامل.`);
           return;
         }
 
@@ -412,17 +504,13 @@ export default function FishBarcodeGroups() {
       const data = unwrapResponse(response);
 
       if (data?.success === false) {
-        throw new Error(
-          getRequestError(data, "تعذر حفظ روابط الباركودات."),
-        );
+        throw new Error(getRequestError(data, "تعذر حفظ روابط الباركودات."));
       }
 
       await loadSavedGroups();
       setGroupsDirty(false);
 
-      setSuccess(
-        data?.message || "تم حفظ روابط السمك الكامل والجزل بنجاح.",
-      );
+      setSuccess(data?.message || "تم حفظ روابط السمك الكامل والجزل بنجاح.");
     } catch (err) {
       console.error("Save fish barcode groups error:", err);
       setError(err.message || "حدث خطأ أثناء حفظ البيانات.");
@@ -432,7 +520,258 @@ export default function FishBarcodeGroups() {
   };
 
   /* ---------------------------------------------------------------------- */
-  /* Render                                                                 */
+  /* عرض جميع الأصناف المرتبطة - لا يعتمد على إدخال كارتة                   */
+  /* ---------------------------------------------------------------------- */
+
+  const renderLinkedProducts = () => (
+    <section className="mb-6 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+      {/* Header */}
+      <div className="flex flex-col justify-between gap-4 border-b border-slate-100 p-5 sm:flex-row sm:items-center sm:p-6">
+        <div>
+          <div className="mb-1 flex items-center gap-2">
+            <span className="h-2 w-2 rounded-full bg-cyan-500" />
+            <p className="text-xs font-bold text-cyan-700">سجل الارتباطات</p>
+          </div>
+
+          <h2 className="text-xl font-extrabold text-slate-900">
+            سجل السمك الكامل والجزل
+          </h2>
+
+          <p className="mt-1 text-sm text-slate-500">
+            عرض جميع الأصناف وعلاقات الربط المسجلة بالنظام.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="rounded-xl border border-cyan-100 bg-cyan-50 px-4 py-2 text-center">
+            <p className="text-[11px] font-semibold text-cyan-700">
+              أصناف كاملة
+            </p>
+            <p className="mt-0.5 text-lg font-extrabold text-cyan-800">
+              {allGroups.length}
+            </p>
+          </div>
+
+          <div className="rounded-xl border border-emerald-100 bg-emerald-50 px-4 py-2 text-center">
+            <p className="text-[11px] font-semibold text-emerald-700">
+              أصناف جزل
+            </p>
+            <p className="mt-0.5 text-lg font-extrabold text-emerald-800">
+              {allTotalFillets}
+            </p>
+          </div>
+
+          <button
+            type="button"
+            onClick={loadAllGroups}
+            disabled={loadingAllGroups}
+            className={secondaryButton}
+          >
+            <span className={loadingAllGroups ? "animate-spin" : ""}>↻</span>
+            {loadingAllGroups ? "جاري التحديث..." : "تحديث"}
+          </button>
+        </div>
+      </div>
+
+      <div className="p-4 sm:p-5">
+        {loadingAllGroups && (
+          <div className="flex items-center justify-center gap-3 rounded-xl bg-slate-50 py-12">
+            <span className="h-5 w-5 animate-spin rounded-full border-2 border-cyan-600 border-t-transparent" />
+            <p className="text-sm font-bold text-slate-500">
+              جاري تحميل سجل الارتباطات...
+            </p>
+          </div>
+        )}
+
+        {!loadingAllGroups && allGroupsError && (
+          <div className="rounded-xl border border-red-200 bg-red-50 p-5 text-center">
+            <p className="font-bold text-red-700">{allGroupsError}</p>
+            <button
+              type="button"
+              onClick={loadAllGroups}
+              className="mt-3 text-sm font-bold text-red-700 underline"
+            >
+              إعادة المحاولة
+            </button>
+          </div>
+        )}
+
+        {!loadingAllGroups && !allGroupsError && !allGroups.length && (
+          <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 px-4 py-14 text-center">
+            <div className="mb-3 text-4xl">🐟</div>
+            <p className="font-extrabold text-slate-700">
+              لا توجد روابط مسجلة حتى الآن
+            </p>
+            <p className="mt-2 text-sm text-slate-400">
+              ستظهر هنا مجموعات السمك الكامل والجزل بمجرد حفظها.
+            </p>
+          </div>
+        )}
+
+        {!loadingAllGroups && !allGroupsError && allGroups.length > 0 && (
+          <div className="space-y-3">
+            {/* Table header */}
+            <div className="hidden grid-cols-[minmax(220px,0.9fr)_minmax(0,2fr)] gap-4 rounded-xl bg-slate-50 px-4 py-3 lg:grid">
+              <div className="text-xs font-extrabold text-cyan-800">
+                السمك الكامل
+              </div>
+              <div className="text-xs font-extrabold text-emerald-800">
+                أصناف الجزل المرتبطة
+              </div>
+            </div>
+
+            {allGroups.map((group, index) => {
+              const fullItem =
+                group.fullItem ?? barcodeMap.get(group.fullBarcode);
+
+              const filletItems = group.filletItems.map(
+                ({ barcode, item }) => ({
+                  barcode,
+                  item: item ?? barcodeMap.get(barcode),
+                }),
+              );
+
+              return (
+                <div
+                  key={group.localId}
+                  className="overflow-hidden rounded-xl border border-slate-200 transition hover:border-slate-300 hover:shadow-sm"
+                >
+                  <div className="grid grid-cols-1 gap-3 p-3 lg:grid-cols-[minmax(220px,0.9fr)_minmax(0,2fr)] lg:gap-4 lg:p-4">
+                    {/* Full fish */}
+                    <div className="flex min-w-0 flex-col justify-center rounded-xl border border-cyan-100 bg-cyan-50/70 p-4">
+                      <div className="mb-3 flex items-center justify-between gap-2">
+                        <span className="rounded-md bg-cyan-100 px-2.5 py-1 text-[11px] font-extrabold text-cyan-800">
+                          السمك الكامل
+                        </span>
+
+                        <span className="text-xs font-bold text-cyan-700">
+                          #{index + 1}
+                        </span>
+                      </div>
+
+                      <h3 className="wrap-break-word text-sm font-extrabold leading-6 text-slate-900">
+                        {getBarcodeName(fullItem) || "اسم الصنف غير متاح"}
+                      </h3>
+
+                      <p
+                        dir="ltr"
+                        className="mt-1 text-left font-mono text-sm font-bold text-cyan-800"
+                      >
+                        {group.fullBarcode}
+                      </p>
+
+                      {getFlavour(fullItem) && (
+                        <p className="mt-1 text-xs text-slate-500">
+                          Flavour: {getFlavour(fullItem)}
+                        </p>
+                      )}
+
+                      <div className="mt-4 grid grid-cols-2 gap-2 border-t border-cyan-100 pt-3">
+                        <div>
+                          <p className="text-[11px] font-semibold text-slate-500">
+                            التكلفة
+                          </p>
+                          <p className="mt-1 text-sm font-extrabold text-slate-800">
+                            {formatPrice(getCostPrice(fullItem))}
+                          </p>
+                        </div>
+
+                        <div>
+                          <p className="text-[11px] font-semibold text-slate-500">
+                            سعر البيع
+                          </p>
+                          <p className="mt-1 text-sm font-extrabold text-slate-800">
+                            {formatPrice(getRetailPrice(fullItem))}
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Fillet products */}
+                    <div className="min-w-0 rounded-xl border border-slate-100 bg-white p-3 sm:p-4">
+                      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <span className="h-2 w-2 rounded-full bg-emerald-500" />
+                          <h4 className="text-sm font-extrabold text-slate-800">
+                            أصناف الجزل
+                          </h4>
+                        </div>
+
+                        <span className="rounded-lg bg-emerald-50 px-2.5 py-1 text-xs font-extrabold text-emerald-700">
+                          {filletItems.length} صنف
+                        </span>
+                      </div>
+
+                      {!filletItems.length ? (
+                        <div className="flex min-h-28 items-center justify-center rounded-lg border border-dashed border-slate-200 bg-slate-50 text-sm text-slate-400">
+                          لا توجد أصناف جزل مرتبطة
+                        </div>
+                      ) : (
+                        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-3">
+                          {filletItems.map(({ barcode, item }) => (
+                            <div
+                              key={barcode}
+                              className="min-w-0 rounded-lg border border-emerald-100 bg-emerald-50/40 p-3 transition hover:bg-emerald-50"
+                            >
+                              <div className="mb-2 flex items-center justify-between gap-2">
+                                <span className="rounded-md bg-emerald-100 px-2 py-1 text-[10px] font-extrabold text-emerald-700">
+                                  جزل
+                                </span>
+
+                                {getFlavour(item) && (
+                                  <span className="truncate text-[10px] font-semibold text-emerald-700">
+                                    {getFlavour(item)}
+                                  </span>
+                                )}
+                              </div>
+
+                              <h5 className="wrap-break-word text-sm font-bold leading-5 text-slate-800">
+                                {getBarcodeName(item) || "اسم الصنف غير متاح"}
+                              </h5>
+
+                              <p
+                                dir="ltr"
+                                className="mt-1 text-left font-mono text-xs font-bold text-emerald-700"
+                              >
+                                {barcode}
+                              </p>
+
+                              <div className="mt-3 grid grid-cols-2 gap-2 border-t border-emerald-100 pt-2">
+                                <div>
+                                  <p className="text-[10px] text-slate-500">
+                                    التكلفة
+                                  </p>
+                                  <p className="mt-1 text-xs font-extrabold text-slate-700">
+                                    {formatPrice(getCostPrice(item))}
+                                  </p>
+                                </div>
+
+                                <div>
+                                  <p className="text-[10px] text-slate-500">
+                                    سعر البيع
+                                  </p>
+                                  <p className="mt-1 text-xs font-extrabold text-slate-700">
+                                    {formatPrice(getRetailPrice(item))}
+                                  </p>
+                                </div>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </section>
+  );
+
+  /* ---------------------------------------------------------------------- */
+  /* الصفحة                                                                 */
   /* ---------------------------------------------------------------------- */
 
   return (
@@ -446,7 +785,6 @@ export default function FishBarcodeGroups() {
         className="min-h-screen bg-slate-100 px-3 py-5 sm:px-6 lg:px-8"
       >
         <div className="mx-auto max-w-7xl">
-          {/* Page heading */}
           <div className="mb-6 flex flex-col justify-between gap-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:flex-row sm:items-center sm:p-6">
             <div className="flex items-center gap-4">
               <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-cyan-50 text-3xl">
@@ -477,10 +815,10 @@ export default function FishBarcodeGroups() {
             </button>
           </div>
 
-          {/* Messages */}
           {error && (
             <div className="mb-4 flex items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-semibold text-red-700">
               <span>{error}</span>
+
               <button
                 type="button"
                 onClick={() => setError("")}
@@ -497,7 +835,7 @@ export default function FishBarcodeGroups() {
             </div>
           )}
 
-          {/* Card selection */}
+          {/* البحث بالكارتة وظيفة مستقلة للتعديل والإضافة */}
           <section className="mb-6 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
             <div className="border-b border-slate-100 p-5 sm:p-6">
               <p className="mb-1 text-xs font-bold text-cyan-700">
@@ -509,8 +847,8 @@ export default function FishBarcodeGroups() {
               </h2>
 
               <p className="mt-1 text-sm leading-6 text-slate-500">
-                أدخل رقم الكارتة لعرض الباركودات المفتوحة للبيع من
-                قاعدة Retail.
+                أدخل رقم الكارتة لعرض الباركودات المفتوحة للبيع من قاعدة Retail
+                لإضافة أو تعديل روابط الكامل والجزل.
               </p>
             </div>
 
@@ -562,7 +900,6 @@ export default function FishBarcodeGroups() {
 
           {loaded && (
             <>
-              {/* Summary */}
               <section className="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-4">
                 <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
                   <p className="text-sm font-semibold text-slate-500">
@@ -601,7 +938,6 @@ export default function FishBarcodeGroups() {
                 </div>
               </section>
 
-              {/* Available barcodes */}
               <section className="mb-6 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
                 <div className="border-b border-slate-100 p-5">
                   <h2 className="text-lg font-bold text-slate-800">
@@ -619,6 +955,7 @@ export default function FishBarcodeGroups() {
                       <tr>
                         <th className="px-4 py-3 font-bold">#</th>
                         <th className="px-4 py-3 font-bold">الباركود</th>
+                        <th className="px-4 py-3 font-bold">اسم الصنف</th>
                         <th className="px-4 py-3 font-bold">Flavour</th>
                         <th className="px-4 py-3 font-bold">الوحدة</th>
                         <th className="px-4 py-3 font-bold">سعر التكلفة</th>
@@ -646,6 +983,10 @@ export default function FishBarcodeGroups() {
                               {barcode}
                             </td>
 
+                            <td className="px-4 py-3 font-semibold text-slate-700">
+                              {getBarcodeName(item) || "—"}
+                            </td>
+
                             <td className="px-4 py-3 font-semibold text-cyan-700">
                               {getFlavour(item) || "—"}
                             </td>
@@ -655,15 +996,11 @@ export default function FishBarcodeGroups() {
                             </td>
 
                             <td className="px-4 py-3 text-slate-600">
-                              {formatPrice(
-                                item.CostPrice ?? item.costPrice,
-                              )}
+                              {formatPrice(getCostPrice(item))}
                             </td>
 
                             <td className="px-4 py-3 text-slate-600">
-                              {formatPrice(
-                                item.RetailPrice ?? item.retailPrice,
-                              )}
+                              {formatPrice(getRetailPrice(item))}
                             </td>
 
                             <td className="px-4 py-3">
@@ -693,17 +1030,16 @@ export default function FishBarcodeGroups() {
                 </div>
               </section>
 
-              {/* Mapping groups */}
               <section className="mb-6 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
                 <div className="flex flex-col gap-3 border-b border-slate-100 p-5 sm:flex-row sm:items-center sm:justify-between">
                   <div>
                     <h2 className="text-lg font-bold text-slate-800">
-                      ربط الكامل بالجزل
+                      تعديل روابط الكامل والجزل
                     </h2>
 
                     <p className="mt-1 text-sm text-slate-500">
-                      يمكن ربط باركود كامل بأكثر من باركود جزل،
-                      لكن باركود الجزل الواحد يتبع كاملاً واحداً فقط.
+                      يمكن ربط باركود كامل بأكثر من باركود جزل، لكن باركود الجزل
+                      الواحد يتبع كاملاً واحداً فقط.
                     </p>
                   </div>
 
@@ -733,35 +1069,29 @@ export default function FishBarcodeGroups() {
                   {groups.map((group, index) => {
                     const otherFullBarcodes = new Set(
                       groups
-                        .filter(
-                          (item) => item.localId !== group.localId,
-                        )
+                        .filter((item) => item.localId !== group.localId)
                         .map((item) => item.fullBarcode)
                         .filter(Boolean),
                     );
 
                     const otherFilletBarcodes = new Set(
                       groups
-                        .filter(
-                          (item) => item.localId !== group.localId,
-                        )
+                        .filter((item) => item.localId !== group.localId)
                         .flatMap((item) => item.filletBarcodes),
                     );
 
                     const fullBarcode = group.fullBarcode;
 
-                    const availableFilletBarcodes = barcodes.filter(
-                      (item) => {
-                        const barcode = getBarcode(item);
+                    const availableFilletBarcodes = barcodes.filter((item) => {
+                      const barcode = getBarcode(item);
 
-                        if (!barcode) return false;
-                        if (barcode === fullBarcode) return false;
-                        if (otherFullBarcodes.has(barcode)) return false;
-                        if (otherFilletBarcodes.has(barcode)) return false;
+                      if (!barcode) return false;
+                      if (barcode === fullBarcode) return false;
+                      if (otherFullBarcodes.has(barcode)) return false;
+                      if (otherFilletBarcodes.has(barcode)) return false;
 
-                        return true;
-                      },
-                    );
+                      return true;
+                    });
 
                     return (
                       <div
@@ -798,9 +1128,7 @@ export default function FishBarcodeGroups() {
                               }
                               className={inputClass}
                             >
-                              <option value="">
-                                اختر باركود الكامل
-                              </option>
+                              <option value="">اختر باركود الكامل</option>
 
                               {barcodes
                                 .filter((item) => {
@@ -817,10 +1145,7 @@ export default function FishBarcodeGroups() {
                                   const flavour = getFlavour(item);
 
                                   return (
-                                    <option
-                                      key={barcode}
-                                      value={barcode}
-                                    >
+                                    <option key={barcode} value={barcode}>
                                       {barcode}
                                       {flavour ? ` - ${flavour}` : ""}
                                       {getBarcodeName(item)
@@ -836,22 +1161,8 @@ export default function FishBarcodeGroups() {
                                 <span className="font-bold">
                                   الكامل المختار:
                                 </span>{" "}
-                                {fullBarcode}
-
-                                {(() => {
-                                  const selectedItem = barcodes.find(
-                                    (item) =>
-                                      getBarcode(item) === fullBarcode,
-                                  );
-
-                                  const flavour = getFlavour(selectedItem);
-
-                                  return flavour ? (
-                                    <span className="mr-2 font-bold">
-                                      — {flavour}
-                                    </span>
-                                  ) : null;
-                                })()}
+                                {getBarcodeName(barcodeMap.get(fullBarcode)) ||
+                                  fullBarcode}
                               </div>
                             )}
                           </div>
@@ -880,22 +1191,17 @@ export default function FishBarcodeGroups() {
 
                                     return (
                                       barcode &&
-                                      (group.filletBarcodes.includes(
-                                        barcode,
-                                      ) ||
+                                      (group.filletBarcodes.includes(barcode) ||
                                         availableFilletBarcodes.some(
                                           (available) =>
-                                            getBarcode(available) ===
-                                            barcode,
+                                            getBarcode(available) === barcode,
                                         ))
                                     );
                                   })
                                   .map((item) => {
                                     const barcode = getBarcode(item);
                                     const checked =
-                                      group.filletBarcodes.includes(
-                                        barcode,
-                                      );
+                                      group.filletBarcodes.includes(barcode);
 
                                     return (
                                       <label
@@ -957,8 +1263,8 @@ export default function FishBarcodeGroups() {
                 <div className="flex flex-col gap-3 border-t border-slate-100 bg-slate-50 p-5 sm:flex-row sm:items-center sm:justify-between">
                   <div>
                     <p className="text-sm text-slate-500">
-                      سيتم حفظ جميع مجموعات الربط الحالية للكارتة.
-                      المجموعات الفارغة لن يتم حفظها.
+                      سيتم حفظ جميع مجموعات الربط الحالية للكارتة. المجموعات
+                      الفارغة لن يتم حفظها.
                     </p>
 
                     {groupsDirty && (
@@ -982,10 +1288,12 @@ export default function FishBarcodeGroups() {
               </section>
             </>
           )}
+          {/* جميع روابط الربط تظهر تلقائيًا دون إدخال كارتة */}
+          {renderLinkedProducts()}
 
           <div className="mt-8 border-t border-slate-200 py-5 text-center text-xs text-slate-400">
-            بيانات الباركودات من قاعدة Retail، وروابط الكامل والجزل
-            من جداول الربط.
+            بيانات الباركودات من قاعدة Retail، وروابط الكامل والجزل من جداول
+            الربط.
           </div>
         </div>
       </main>

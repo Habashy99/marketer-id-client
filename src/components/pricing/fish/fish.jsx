@@ -1,7 +1,9 @@
-import { useMemo, useState } from "react";
+
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import Header from "../../../components/header";
 import { sendHttpReq } from "../../../lib/httpHandler";
+import { API_BASE_URL } from "../../../lib/apiBase.js";
 
 const inputClass =
   "h-12 w-full rounded-xl border border-slate-200 bg-white px-4 text-slate-800 outline-none transition focus:border-cyan-500 focus:ring-4 focus:ring-cyan-50";
@@ -11,6 +13,41 @@ const primaryButton =
 
 const secondaryButton =
   "inline-flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-5 py-3 text-sm font-bold text-slate-600 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50";
+
+const API_EXPORT_TODAY = `${API_BASE_URL}/fish-profit-margins/export-today`;
+
+const SELLING_CATEGORIES = [
+  "الإسكندرية",
+  "القاهرة",
+  "المنصورة",
+  "الساحل الشمالي",
+  "الغردقة",
+  "الجيزة",
+  "أسيوط",
+];
+
+const calculateSellingPrice = (cost, margin, additional, roundingType = "5") => {
+  const numericCost = Number(cost);
+  const numericMargin = Number(margin ?? 0);
+  const numericAdditional = Number(additional ?? 0);
+
+  if (
+    !Number.isFinite(numericCost) ||
+    !Number.isFinite(numericMargin) ||
+    !Number.isFinite(numericAdditional)
+  ) {
+    return null;
+  }
+
+  const calculatedPrice =
+    numericCost + (numericCost * numericMargin) / 100 + numericAdditional;
+  const normalizedRounding = String(roundingType ?? "5").toUpperCase();
+
+  if (normalizedRounding === "NONE") return calculatedPrice;
+
+  const step = normalizedRounding === "10" ? 10 : 5;
+  return Math.ceil((calculatedPrice - 1e-10) / step) * step;
+};
 
 const unwrapResponse = (response) => {
   if (
@@ -24,6 +61,23 @@ const unwrapResponse = (response) => {
   return response;
 };
 
+const getErrorMessage = async (response) => {
+  try {
+    const contentType = response.headers.get("content-type") || "";
+
+    if (contentType.includes("application/json")) {
+      const data = await response.json();
+      return data.message || "تعذر تنفيذ العملية.";
+    }
+
+    const text = await response.text();
+
+    return text || "تعذر تنفيذ العملية.";
+  } catch {
+    return "تعذر تنفيذ العملية.";
+  }
+};
+
 const formatPrice = (value) =>
   value === null || value === undefined || value === ""
     ? "—"
@@ -33,13 +87,22 @@ const formatPrice = (value) =>
       });
 
 const formatDateTime = (value) => {
-  if (!value) return "بدون تاريخ حركة";
+  if (!value) return "—";
 
   const date = new Date(value);
 
   return Number.isNaN(date.getTime())
     ? String(value)
     : date.toLocaleString("ar-EG");
+};
+
+const today = () => {
+  const date = new Date();
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+
+  return `${year}-${month}-${day}`;
 };
 
 const FishInitialCost = () => {
@@ -51,18 +114,43 @@ const FishInitialCost = () => {
   const [costNotes, setCostNotes] = useState(["", "", ""]);
 
   const [result, setResult] = useState(null);
+  const [marginRows, setMarginRows] = useState([]);
+  const [marginLoading, setMarginLoading] = useState(false);
+
+  // البحث عن الكارتات التي لها هوامش ربح محفوظة.
+  const [cardSearch, setCardSearch] = useState("");
+  const [marginCards, setMarginCards] = useState([]);
+  const [cardSearchLoading, setCardSearchLoading] = useState(false);
+  const [showCardResults, setShowCardResults] = useState(false);
+
+  // حذف دفعة كاملة من سجل التكاليف.
+  const [deletingBatchId, setDeletingBatchId] = useState(null);
 
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [exporting, setExporting] = useState(false);
 
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
 
   const [showAvailable, setShowAvailable] = useState(false);
 
-  const [historyOpen, setHistoryOpen] = useState(false);
-  const [historyLoading, setHistoryLoading] = useState(false);
+  // سجل جميع تكاليف السمك
   const [historyRows, setHistoryRows] = useState([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyError, setHistoryError] = useState("");
+
+  const [historyFromDate, setHistoryFromDate] = useState("");
+  const [historyToDate, setHistoryToDate] = useState(today());
+  const [historySearch, setHistorySearch] = useState("");
+  const [historyFishType, setHistoryFishType] = useState("");
+  const [historyPage, setHistoryPage] = useState(1);
+  const [historyPagination, setHistoryPagination] = useState({
+    page: 1,
+    limit: 20,
+    total: 0,
+    totalPages: 1,
+  });
 
   const normalizedCount = useMemo(() => {
     const count = Number(costCount);
@@ -72,11 +160,8 @@ const FishInitialCost = () => {
       : 0;
   }, [costCount]);
 
-  // نوع السمك القادم من الباك إند
   const fishTypeCode = result?.fishTypeCode || "normal";
-
   const isWholeFish = fishTypeCode === "whole";
-
   const fishTypeLabel = isWholeFish
     ? "السمك الكامل"
     : "السمك العادي";
@@ -88,22 +173,15 @@ const FishInitialCost = () => {
 
     if (Number.isInteger(count) && count >= 0 && count <= 100) {
       setCostInputs((previous) =>
-        Array.from(
-          { length: count },
-          (_, index) => previous[index] ?? "",
-        ),
+        Array.from({ length: count }, (_, index) => previous[index] ?? ""),
       );
+
       setCostNotes((previous) =>
-        Array.from(
-          { length: count },
-          (_, index) => previous[index] ?? "",
-        ),
+        Array.from({ length: count }, (_, index) => previous[index] ?? ""),
       );
     }
 
     setResult(null);
-    setHistoryRows([]);
-    setHistoryOpen(false);
     setSuccess("");
   };
 
@@ -115,8 +193,6 @@ const FishInitialCost = () => {
     );
 
     setResult(null);
-    setHistoryRows([]);
-    setHistoryOpen(false);
     setSuccess("");
   };
 
@@ -129,6 +205,219 @@ const FishInitialCost = () => {
   };
 
   /* ---------------------------------------------------------------------- */
+  /* سجل جميع تكاليف السمك                                                  */
+  /* ---------------------------------------------------------------------- */
+
+  const loadAllHistory = useCallback(
+    async (page = historyPage) => {
+      try {
+        setHistoryLoading(true);
+        setHistoryError("");
+
+        const params = new URLSearchParams();
+
+        if (historyFromDate) {
+          params.set("fromDate", historyFromDate);
+        }
+
+        if (historyToDate) {
+          params.set("toDate", historyToDate);
+        }
+
+        if (historySearch.trim()) {
+          params.set("search", historySearch.trim());
+        }
+
+        if (historyFishType) {
+          params.set("fishTypeCode", historyFishType);
+        }
+
+        params.set("page", String(page));
+        params.set("limit", "20");
+
+        const response = await sendHttpReq(
+          `fish-pricing/cost-batches/history?${params.toString()}`,
+          "GET",
+        );
+
+        const data = unwrapResponse(response);
+
+        if (!data?.success) {
+          throw new Error(
+            data?.message || "تعذر تحميل سجل تكاليف السمك.",
+          );
+        }
+
+        setHistoryRows(
+          Array.isArray(data.history) ? data.history : [],
+        );
+
+        setHistoryPagination(
+          data.pagination || {
+            page,
+            limit: 20,
+            total: 0,
+            totalPages: 1,
+          },
+        );
+
+        setHistoryPage(page);
+      } catch (requestError) {
+        console.error("load all fish cost history:", requestError);
+
+        setHistoryError(
+          requestError.message || "حدث خطأ أثناء تحميل السجل.",
+        );
+      } finally {
+        setHistoryLoading(false);
+      }
+    },
+    [historyPage, historyFromDate, historyToDate, historySearch, historyFishType],
+  );
+
+  useEffect(() => {
+    loadAllHistory(1);
+  }, []);
+
+  const applyHistoryFilters = () => {
+    setHistoryPage(1);
+    loadAllHistory(1);
+  };
+
+  const resetHistoryFilters = () => {
+    setHistoryFromDate("");
+    setHistoryToDate(today());
+    setHistorySearch("");
+    setHistoryFishType("");
+    setHistoryPage(1);
+  };
+
+  useEffect(() => {
+    if (
+      historyFromDate &&
+      historyToDate &&
+      historyFromDate > historyToDate
+    ) {
+      setHistoryError("تاريخ البداية لا يمكن أن يكون بعد تاريخ النهاية.");
+    }
+  }, [historyFromDate, historyToDate]);
+
+  /* ---------------------------------------------------------------------- */
+  /* البحث عن الكارتات التي لها هوامش ربح محفوظة                            */
+  /* ---------------------------------------------------------------------- */
+
+  useEffect(() => {
+    const search = cardSearch.trim();
+
+    if (search.length < 2) {
+      setMarginCards([]);
+      setCardSearchLoading(false);
+      return undefined;
+    }
+
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      try {
+        setCardSearchLoading(true);
+
+        const response = await sendHttpReq(
+          `fish-pricing/cost-cards/search?search=${encodeURIComponent(search)}`,
+          "GET",
+        );
+        const data = unwrapResponse(response);
+
+        if (!data?.success) {
+          throw new Error(data?.message || "تعذر البحث عن الكارتات.");
+        }
+
+        if (!cancelled) {
+          setMarginCards(Array.isArray(data.cards) ? data.cards : []);
+        }
+      } catch (requestError) {
+        if (!cancelled) {
+          console.error("search fish margin cards:", requestError);
+          setMarginCards([]);
+        }
+      } finally {
+        if (!cancelled) setCardSearchLoading(false);
+      }
+    }, 300);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [cardSearch]);
+
+  const chooseMarginCard = (card) => {
+    const selectedIteamean = String(card?.Iteamean ?? card?.itemean ?? "").trim();
+    if (!/^\d{1,13}$/.test(selectedIteamean)) return;
+
+    setIteamean(selectedIteamean);
+    setCardSearch(
+      `${card?.ItemName ?? card?.itemName ?? ""} — ${selectedIteamean}`,
+    );
+    setShowCardResults(false);
+    setResult(null);
+    setMarginRows([]);
+    setError("");
+    setSuccess("");
+  };
+
+  /* ---------------------------------------------------------------------- */
+  /* حذف دفعة تكاليف بالكامل                                                */
+  /* ---------------------------------------------------------------------- */
+
+  const deleteCostBatch = async (batchId) => {
+    const id = Number(batchId);
+
+    if (!Number.isInteger(id) || id <= 0 || deletingBatchId !== null) return;
+
+    const confirmed = window.confirm(
+      `هل أنت متأكد من حذف دفعة التكلفة رقم ${id} بالكامل؟\nسيتم حذف جميع تفاصيل الدفعة ولا يمكن التراجع عن العملية.`,
+    );
+
+    if (!confirmed) return;
+
+    try {
+      setDeletingBatchId(id);
+      setHistoryError("");
+      setError("");
+
+      const response = await sendHttpReq(
+        `fish-pricing/cost-batches/${id}`,
+        "DELETE",
+      );
+      const data = unwrapResponse(response);
+
+      if (!data?.success) {
+        throw new Error(data?.message || "تعذر حذف دفعة التكلفة.");
+      }
+
+      setSuccess(data.message || `تم حذف الدفعة رقم ${id} بالكامل.`);
+
+      const currentPage = historyPage;
+      const currentTotal = Number(historyPagination.total || 0);
+      const deletedRowsCount = historyRows.filter(
+        (item) => Number(item.BatchId) === id,
+      ).length;
+      const nextPage =
+        currentPage > 1 &&
+        currentTotal - deletedRowsCount <=
+          (currentPage - 1) * Number(historyPagination.limit || 20)
+          ? currentPage - 1
+          : currentPage;
+
+      await loadAllHistory(nextPage);
+    } catch (requestError) {
+      console.error("delete fish cost batch:", requestError);
+      setHistoryError(requestError.message || "حدث خطأ أثناء حذف الدفعة.");
+    } finally {
+      setDeletingBatchId(null);
+    }
+  };
+
+  /* ---------------------------------------------------------------------- */
   /* Search and select barcodes                                             */
   /* ---------------------------------------------------------------------- */
 
@@ -138,8 +427,6 @@ const FishInitialCost = () => {
     setError("");
     setSuccess("");
     setResult(null);
-    setHistoryRows([]);
-    setHistoryOpen(false);
 
     const cleanIteamean = String(itemean).trim();
 
@@ -159,9 +446,7 @@ const FishInitialCost = () => {
 
     if (
       costInputs.some((value) => String(value).trim() === "") ||
-      costs.some(
-        (value) => !Number.isFinite(value) || value < 0,
-      )
+      costs.some((value) => !Number.isFinite(value) || value < 0)
     ) {
       setError("أدخل قيمة صحيحة وغير سالبة لكل تكلفة.");
       return;
@@ -182,9 +467,7 @@ const FishInitialCost = () => {
       const data = unwrapResponse(response);
 
       if (!data?.success) {
-        throw new Error(
-          data?.message || "تعذر البحث عن الصنف.",
-        );
+        throw new Error(data?.message || "تعذر البحث عن الصنف.");
       }
 
       if (!data?.costSelection) {
@@ -193,8 +476,6 @@ const FishInitialCost = () => {
         );
       }
 
-      // الباك إند هو المسؤول عن تحديد النوع:
-      // whole عند وجود ربط للسمك الكامل، وإلا normal.
       const resolvedType =
         data.fishTypeCode === "whole" ? "whole" : "normal";
 
@@ -205,13 +486,29 @@ const FishInitialCost = () => {
         fishTypeCode: resolvedType,
       });
 
+      setMarginRows([]);
+      setMarginLoading(true);
+      try {
+        const marginResponse = await sendHttpReq(
+          `fish-profit-margins/${encodeURIComponent(cleanIteamean)}?fishTypeCode=${encodeURIComponent(resolvedType)}`,
+          "GET",
+        );
+        const marginData = unwrapResponse(marginResponse);
+        if (marginData?.success) {
+          setMarginRows(Array.isArray(marginData.margins) ? marginData.margins : []);
+        }
+      } catch (marginError) {
+        console.error("load fish margins for initial cost:", marginError);
+      } finally {
+        setMarginLoading(false);
+      }
+
       setShowAvailable(false);
     } catch (requestError) {
       console.error("fish initial cost selection:", requestError);
 
       setError(
-        requestError.message ||
-          "حدث خطأ أثناء اختيار الباركودات.",
+        requestError.message || "حدث خطأ أثناء اختيار الباركودات.",
       );
     } finally {
       setLoading(false);
@@ -243,9 +540,6 @@ const FishInitialCost = () => {
     try {
       setSaving(true);
 
-      // ربط ملاحظة كل تكلفة بالباركود الذي تم اختياره لها.
-      // المطابقة باستخدام RequestedCost تحافظ على ترتيب الملاحظات
-      // حتى لو كانت هناك تكاليف لم يتم تخصيص باركود لها.
       const usedNoteIndexes = new Set();
 
       const selectedWithNotes = selected.map((row, selectedIndex) => {
@@ -263,7 +557,7 @@ const FishInitialCost = () => {
 
         return {
           ...row,
-          Note: costNotes[noteIndex] || "",
+          Notes: costNotes[noteIndex] || "",
         };
       });
 
@@ -279,9 +573,7 @@ const FishInitialCost = () => {
       const data = unwrapResponse(response);
 
       if (!data?.success) {
-        throw new Error(
-          data?.message || "تعذر حفظ التكاليف.",
-        );
+        throw new Error(data?.message || "تعذر حفظ التكاليف.");
       }
 
       setSuccess(
@@ -290,9 +582,8 @@ const FishInitialCost = () => {
         } — عدد التفاصيل: ${data.savedCount}`,
       );
 
-      // تحديث السجل بعد الحفظ
-      setHistoryRows([]);
-      setHistoryOpen(false);
+      // تحديث السجل بعد نجاح الحفظ
+      await loadAllHistory(1);
     } catch (requestError) {
       console.error("save fish cost batch:", requestError);
 
@@ -304,63 +595,69 @@ const FishInitialCost = () => {
     }
   };
 
-  /* ---------------------------------------------------------------------- */
-  /* Load history                                                           */
-  /* ---------------------------------------------------------------------- */
+  // تصدير جميع الكارتات التي تم تسجيل تكلفتها اليوم.
+  const exportChangedPrices = async () => {
+    if (exporting || saving || loading || historyLoading) return;
 
-  const toggleHistory = async () => {
-    if (historyOpen) {
-      setHistoryOpen(false);
-      return;
-    }
-
-    const cleanIteamean = String(
-      result?.item?.itemean || itemean,
-    ).trim();
-
-    if (!/^\d{1,13}$/.test(cleanIteamean)) {
-      setError(
-        "أدخل رقم الكارتة وابحث عن الصنف أولًا لعرض السجل.",
-      );
-      return;
-    }
-
-    // نستخدم نفس النوع الذي حدده الباك إند عند البحث.
-    const currentFishTypeCode =
-      result?.fishTypeCode || "normal";
+    setExporting(true);
+    setError("");
+    setSuccess("");
 
     try {
-      setError("");
-      setHistoryLoading(true);
+      const response = await fetch(API_EXPORT_TODAY, {
+        method: "GET",
+        credentials: "include",
+        headers: {
+          Accept:
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet, application/json",
+        },
+      });
 
-      const response = await sendHttpReq(
-        `fish-pricing/cost-batches/${encodeURIComponent(
-          cleanIteamean,
-        )}?fishTypeCode=${encodeURIComponent(
-          currentFishTypeCode,
-        )}`,
-        "GET",
-      );
-
-      const data = unwrapResponse(response);
-
-      if (!data?.success) {
-        throw new Error(
-          data?.message || "تعذر تحميل سجل التكاليف.",
-        );
+      if (!response.ok) {
+        const message = await getErrorMessage(response);
+        throw new Error(message);
       }
 
-      setHistoryRows(data.history || []);
-      setHistoryOpen(true);
-    } catch (requestError) {
-      console.error("load fish cost history:", requestError);
+      const contentType = response.headers.get("content-type") || "";
 
-      setError(
-        requestError.message ||
-          "حدث خطأ أثناء تحميل سجل التكاليف.",
+      if (
+        !contentType.includes(
+          "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        )
+      ) {
+        const message = await getErrorMessage(response);
+        throw new Error(message);
+      }
+
+      const blob = await response.blob();
+
+      if (!blob.size) {
+        throw new Error("ملف Excel الناتج فارغ.");
+      }
+
+      const objectUrl = window.URL.createObjectURL(blob);
+      const link = document.createElement("a");
+
+      link.href = objectUrl;
+      link.download = "Fish_Selling_Prices_Today.xlsx";
+
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+
+      window.setTimeout(() => {
+        window.URL.revokeObjectURL(objectUrl);
+      }, 1000);
+
+      setSuccess(
+        "تم إنشاء وتحميل ملف تغييرات أسعار البيع لجميع الكارتات المسجلة اليوم بنجاح.",
       );
+    } catch (err) {
+      console.error("export fish selling prices error:", err);
+
+      setError(err.message || "حدث خطأ أثناء تصدير أسعار البيع إلى Excel.");
     } finally {
-      setHistoryLoading(false);
+      setExporting(false);
     }
   };
 
@@ -408,13 +705,68 @@ const FishInitialCost = () => {
               </div>
             </div>
 
-            <button
-              type="button"
-              onClick={() => navigate("/pricing/fish")}
-              className={secondaryButton}
-            >
-              ← العودة لنظام الأسماك
-            </button>
+            <div className="flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                onClick={exportChangedPrices}
+                disabled={exporting || loading || saving || historyLoading}
+                className="inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 px-5 py-3 text-sm font-bold text-white shadow-sm transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
+                title="تصدير الباركودات التي تغير سعر بيعها في جميع الكارتات المسجلة اليوم"
+              >
+                {exporting ? (
+                  <>
+                    <svg
+                      className="h-5 w-5 animate-spin"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      aria-hidden="true"
+                    >
+                      <circle
+                        className="opacity-25"
+                        cx="12"
+                        cy="12"
+                        r="9"
+                        stroke="currentColor"
+                        strokeWidth="3"
+                      />
+                      <path
+                        className="opacity-90"
+                        fill="currentColor"
+                        d="M12 3a9 9 0 0 1 9 9h-3a6 6 0 0 0-6-6V3Z"
+                      />
+                    </svg>
+                    جاري تجهيز Excel...
+                  </>
+                ) : (
+                  <>
+                    <svg
+                      className="h-5 w-5"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.8"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      aria-hidden="true"
+                    >
+                      <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                      <path d="M14 2v6h6" />
+                      <path d="M8 13h8M8 17h8M8 9h2" />
+                      <path d="M12 12v5m-2-2 2 2 2-2" />
+                    </svg>
+                    تنفيذ البيع - Excel
+                  </>
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => navigate("/pricing/fish")}
+                className={secondaryButton}
+              >
+                ← العودة لنظام الأسماك
+              </button>
+            </div>
           </div>
 
           {/* Error */}
@@ -461,9 +813,58 @@ const FishInitialCost = () => {
               className="space-y-5 p-5 sm:p-6"
             >
               <div className="grid gap-4 md:grid-cols-2">
+                <div className="relative md:col-span-2">
+                  <label className="block">
+                    <span className="mb-2 block text-sm font-bold text-slate-700">
+                      البحث باسم الصنف (الكارتات التي لها هوامش ربح محفوظة)
+                    </span>
+                    <input
+                      value={cardSearch}
+                      onFocus={() => setShowCardResults(true)}
+                      onChange={(event) => {
+                        setCardSearch(event.target.value);
+                        setShowCardResults(true);
+                      }}
+                      placeholder="اكتب اسم الصنف للبحث، أو أدخل رقم الكارتة يدويًا بالأسفل"
+                      className={inputClass}
+                    />
+                  </label>
+
+                  {showCardResults && cardSearch.trim().length >= 2 && (
+                    <div className="absolute inset-x-0 top-full z-30 mt-2 max-h-72 overflow-y-auto rounded-xl border border-slate-200 bg-white shadow-xl">
+                      {cardSearchLoading ? (
+                        <p className="px-4 py-4 text-sm text-slate-500">جاري البحث عن الكارتات...</p>
+                      ) : marginCards.length ? (
+                        marginCards.map((card) => (
+                          <button
+                            key={card.Iteamean ?? card.itemean}
+                            type="button"
+                            onClick={() => chooseMarginCard(card)}
+                            className="flex w-full items-center justify-between gap-3 border-b border-slate-100 px-4 py-3 text-right transition last:border-0 hover:bg-cyan-50"
+                          >
+                            <span className="font-bold text-slate-800">
+                              {card.ItemName ?? card.itemName ?? "صنف بدون اسم"}
+                            </span>
+                            <span dir="ltr" className="shrink-0 font-mono text-sm font-bold text-cyan-700">
+                              {card.Iteamean ?? card.itemean}
+                            </span>
+                          </button>
+                        ))
+                      ) : (
+                        <p className="px-4 py-4 text-sm text-slate-500">
+                          لا توجد كارتات لها هوامش ربح محفوظة بهذا الاسم. يمكنك إدخال رقم الكارتة يدويًا.
+                        </p>
+                      )}
+                    </div>
+                  )}
+                  <p className="mt-2 text-xs text-slate-500">
+                    اختيار نتيجة البحث يملأ رقم الكارتة تلقائيًا. ويمكنك استخدام الإدخال اليدوي عند عدم ظهور الصنف.
+                  </p>
+                </div>
+
                 <label className="block">
                   <span className="mb-2 block text-sm font-bold text-slate-700">
-                    رقم الكارتة
+                    رقم الكارتة (إدخال يدوي)
                   </span>
 
                   <input
@@ -471,8 +872,7 @@ const FishInitialCost = () => {
                     onChange={(event) => {
                       setIteamean(event.target.value);
                       setResult(null);
-                      setHistoryRows([]);
-                      setHistoryOpen(false);
+                      setMarginRows([]);
                       setSuccess("");
                     }}
                     inputMode="numeric"
@@ -645,107 +1045,119 @@ const FishInitialCost = () => {
                   </div>
 
                   <div className="overflow-x-auto rounded-xl border border-slate-200">
-                    <table className="min-w-212.5 w-full text-right text-sm">
+                    <table className="min-w-300 w-full text-right text-sm">
                       <thead className="bg-slate-50 text-xs font-extrabold text-slate-600">
                         <tr>
-                          <th className="px-4 py-3">#</th>
-                          <th className="px-4 py-3">
-                            التكلفة المطلوبة
-                          </th>
-                          <th className="px-4 py-3">
-                            الباركود المختار
-                          </th>
-                          <th className="px-4 py-3">
-                            التكلفة الحالية
-                          </th>
-                          <th className="px-4 py-3">
-                            آخر تاريخ حركة
-                          </th>
-                          <th className="px-4 py-3">
-                            طريقة الاختيار
-                          </th>
+                          <th className="px-4 py-3">الباركود المختار</th>
+                          <th className="px-4 py-3">تكلفة قديمة</th>
+                          <th className="px-4 py-3">سعر بيع قديم</th>
+                          <th className="px-4 py-3">تكلفة جديدة</th>
+                          <th className="px-4 py-3">سعر بيع جديد حسب الفئة</th>
+                          <th className="px-4 py-3">آخر تاريخ حركة</th>
+                          <th className="px-4 py-3">حالة الصنف</th>
                         </tr>
                       </thead>
 
                       <tbody className="divide-y divide-slate-100">
-                        {selectedRows.map((row, index) => (
-                          <tr
-                            key={`${row.Barcode}-${index}`}
-                            className="hover:bg-slate-50"
-                          >
-                            <td className="px-4 py-3 font-bold text-slate-500">
-                              {index + 1}
-                            </td>
+                        {selectedRows.map((row, index) => {
+                          const barcodeMargins = marginRows.filter(
+                            (margin) =>
+                              String(margin.Barcode ?? margin.barcode ?? "").trim() ===
+                              String(row.Barcode ?? "").trim(),
+                          );
 
-                            <td className="px-4 py-3 font-extrabold text-slate-800">
-                              {formatPrice(row.RequestedCost)}
-                            </td>
+                          const newSellingPrices = SELLING_CATEGORIES.map((category) => {
+                            const savedMargin = barcodeMargins.find(
+                              (margin) =>
+                                (margin.SellingCategory ?? margin.sellingCategory) === category,
+                            );
 
-                            <td
-                              className="px-4 py-3 font-mono font-bold text-slate-900"
-                              dir="ltr"
+                            if (!savedMargin) return { category, price: null };
+
+                            return {
+                              category,
+                              price: calculateSellingPrice(
+                                row.RequestedCost,
+                                savedMargin.MarginPercentage ?? savedMargin.marginPercentage,
+                                savedMargin.AdditionalAmount ?? savedMargin.additionalAmount,
+                                savedMargin.RoundingType ?? savedMargin.roundingType ?? "5",
+                              ),
+                            };
+                          });
+
+                          return (
+                            <tr
+                              key={`${row.Barcode}-${index}`}
+                              className="align-top hover:bg-slate-50"
                             >
-                              {row.Barcode}
-                            </td>
+                              <td className="whitespace-nowrap px-4 py-3 font-mono font-bold text-slate-900" dir="ltr">
+                                {row.Barcode}
+                              </td>
 
-                            <td className="px-4 py-3 font-bold text-slate-800">
-                              {formatPrice(row.CostPrice)}
-                            </td>
+                              <td className="whitespace-nowrap px-4 py-3 font-bold text-slate-800">
+                                {formatPrice(row.CostPrice)}
+                              </td>
 
-                            <td className="px-4 py-3 text-slate-600">
-                              {formatDateTime(
-                                row.LastTransactionDate,
-                              )}
-                            </td>
+                              <td className="whitespace-nowrap px-4 py-3 font-bold text-slate-800">
+                                {formatPrice(row.RetailPrice)}
+                              </td>
 
-                            <td className="px-4 py-3">
-                              {row.SelectionType === "EXACT" ? (
-                                <span className="rounded-lg bg-emerald-50 px-2.5 py-1.5 text-xs font-bold text-emerald-700">
-                                  مطابقة مباشرة
-                                </span>
-                              ) : (
-                                <span className="rounded-lg bg-amber-50 px-2.5 py-1.5 text-xs font-bold text-amber-800">
-                                  بديل لأقدم متبقٍ
-                                </span>
-                              )}
-                            </td>
-                          </tr>
-                        ))}
+                              <td className="whitespace-nowrap px-4 py-3 font-extrabold text-cyan-700">
+                                {formatPrice(row.RequestedCost)}
+                              </td>
 
-                        {missingRows.map((row) => (
-                          <tr
-                            key={`missing-${row.index}`}
-                            className="bg-red-50"
-                          >
-                            <td className="px-4 py-3 font-bold text-red-700">
-                              {row.index}
-                            </td>
+                              <td className="min-w-64 px-4 py-3">
+                                {marginLoading ? (
+                                  <span className="text-xs text-slate-400">جاري تحميل الهوامش...</span>
+                                ) : (
+                                  <div className="flex flex-col gap-1.5">
+                                    {newSellingPrices.map(({ category, price }) => (
+                                      <div key={category} className="flex items-center justify-between gap-3 text-xs">
+                                        <span className="text-slate-500">{category}</span>
+                                        <span className="font-extrabold text-emerald-700">
+                                          {price === null ? "لا يوجد هامش" : formatPrice(price)}
+                                        </span>
+                                      </div>
+                                    ))}
+                                  </div>
+                                )}
+                              </td>
 
-                            <td className="px-4 py-3 font-extrabold text-red-700">
-                              {formatPrice(row.cost)}
-                            </td>
+                              <td className="whitespace-nowrap px-4 py-3 text-slate-600">
+                                {formatDateTime(row.LastTransactionDate)}
+                              </td>
 
-                            <td
-                              colSpan={4}
-                              className="px-4 py-3 font-bold text-red-700"
-                            >
-                              لا يوجد باركود متبقٍ يمكن تخصيصه
-                              لهذه التكلفة.
-                            </td>
-                          </tr>
-                        ))}
-
-                        {!selectedRows.length &&
-                          !missingRows.length && (
-                            <tr>
-                              <td
-                                colSpan={6}
-                                className="px-4 py-10 text-center text-slate-500"
-                              >
-                                لا توجد باركودات مفتوحة لهذا الصنف.
+                              <td className="px-4 py-3">
+                                {row.SelectionType === "EXACT" ? (
+                                  <span className="rounded-lg bg-emerald-50 px-2.5 py-1.5 text-xs font-bold text-emerald-700">
+                                    مطابق للتكلفة المطلوبة
+                                  </span>
+                                ) : (
+                                  <span className="rounded-lg bg-amber-50 px-2.5 py-1.5 text-xs font-bold text-amber-800">
+                                    اختيار احتياطي
+                                  </span>
+                                )}
                               </td>
                             </tr>
-                          )}
+                          );
+                        })}
+
+                        {missingRows.map((row) => (
+                          <tr key={`missing-${row.index}`} className="bg-red-50">
+                            <td className="px-4 py-3 font-bold text-red-700">—</td>
+                            <td colSpan={6} className="px-4 py-3 font-bold text-red-700">
+                              لا يوجد باركود متبقٍ يمكن تخصيصه للتكلفة {formatPrice(row.cost)}.
+                            </td>
+                          </tr>
+                        ))}
+
+                        {!selectedRows.length && !missingRows.length && (
+                          <tr>
+                            <td colSpan={7} className="px-4 py-10 text-center text-slate-500">
+                              لا توجد باركودات مفتوحة لهذا الصنف.
+                            </td>
+                          </tr>
+                        )}
                       </tbody>
                     </table>
                   </div>
@@ -773,21 +1185,17 @@ const FishInitialCost = () => {
                       }
                       className={primaryButton}
                     >
-                      {saving
-                        ? "جاري الحفظ..."
-                        : "حفظ تكاليف السمك"}
+                      {saving ? "جاري الحفظ..." : "حفظ تكاليف السمك"}
                     </button>
                   </div>
                 </div>
               </section>
 
               {/* Available barcodes */}
-              <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+              <section className="mb-6 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
                 <button
                   type="button"
-                  onClick={() =>
-                    setShowAvailable((value) => !value)
-                  }
+                  onClick={() => setShowAvailable((value) => !value)}
                   className="flex w-full items-center justify-between gap-3 p-5 text-right sm:p-6"
                 >
                   <span>
@@ -813,9 +1221,7 @@ const FishInitialCost = () => {
                           <th className="px-4 py-3">الباركود</th>
                           <th className="px-4 py-3">التكلفة</th>
                           <th className="px-4 py-3">سعر البيع</th>
-                          <th className="px-4 py-3">
-                            تاريخ آخر حركة
-                          </th>
+                          <th className="px-4 py-3">تاريخ آخر حركة</th>
                           <th className="px-4 py-3">تاريخ الإدخال</th>
                           <th className="px-4 py-3">Trans ID</th>
                         </tr>
@@ -871,108 +1277,307 @@ const FishInitialCost = () => {
             </>
           )}
 
-          {/* Cost history */}
-          <section className="mt-6 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-            <button
-              type="button"
-              onClick={toggleHistory}
-              disabled={historyLoading}
-              className="flex w-full items-center justify-between gap-3 p-5 text-right disabled:opacity-60 sm:p-6"
-            >
-              <span>
-                <span className="block text-base font-extrabold text-slate-800">
-                  سجل تكاليف {fishTypeLabel}
+          {/* سجل جميع تكاليف السمك */}
+          <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+            <div className="flex flex-col justify-between gap-3 border-b border-slate-100 p-5 sm:flex-row sm:items-center sm:p-6">
+              <div>
+                <p className="mb-1 text-xs font-bold text-cyan-700">
+                  سجل العمليات
+                </p>
+
+                <h2 className="text-xl font-extrabold text-slate-900">
+                  سجل جميع تكاليف السمك
+                </h2>
+
+                <p className="mt-1 text-sm text-slate-500">
+                  متابعة كل التكاليف المسجلة على جميع الأصناف والباركودات.
+                </p>
+              </div>
+
+              <div className="rounded-xl bg-cyan-50 px-4 py-3 text-center">
+                <p className="text-xs font-bold text-cyan-700">
+                  عدد النتائج
+                </p>
+                <p className="text-xl font-extrabold text-cyan-900">
+                  {Number(historyPagination.total || 0).toLocaleString("en-EG")}
+                </p>
+              </div>
+            </div>
+
+            {/* Filters */}
+            <div className="grid gap-3 border-b border-slate-100 bg-slate-50/70 p-5 md:grid-cols-2 xl:grid-cols-4">
+              <label>
+                <span className="mb-2 block text-xs font-bold text-slate-600">
+                  من تاريخ
                 </span>
+                <input
+                  type="date"
+                  value={historyFromDate}
+                  onChange={(event) => setHistoryFromDate(event.target.value)}
+                  className={inputClass}
+                />
+              </label>
 
-                <span className="mt-1 block text-xs text-slate-500">
-                  عرض عمليات الحفظ السابقة للبطاقة الحالية:{" "}
-                  {result?.item?.itemean ||
-                    itemean ||
-                    "لم يتم تحديد كارتة"}
+              <label>
+                <span className="mb-2 block text-xs font-bold text-slate-600">
+                  إلى تاريخ
                 </span>
-              </span>
+                <input
+                  type="date"
+                  value={historyToDate}
+                  onChange={(event) => setHistoryToDate(event.target.value)}
+                  className={inputClass}
+                />
+              </label>
 
-              <span className="rounded-lg bg-cyan-50 px-3 py-2 text-xs font-bold text-cyan-700">
-                {historyLoading
-                  ? "جاري التحميل..."
-                  : historyOpen
-                    ? "إخفاء السجل"
-                    : "عرض السجل"}
-              </span>
-            </button>
+              <label>
+                <span className="mb-2 block text-xs font-bold text-slate-600">
+                  نوع السمك
+                </span>
+                <select
+                  value={historyFishType}
+                  onChange={(event) => setHistoryFishType(event.target.value)}
+                  className={inputClass}
+                >
+                  <option value="">كل الأنواع</option>
+                  <option value="normal">السمك العادي</option>
+                  <option value="whole">السمك الكامل</option>
+                </select>
+              </label>
 
-            {historyOpen && (
-              <div className="overflow-x-auto border-t border-slate-100 p-4 sm:p-6">
-                {historyRows.length ? (
-                  <table className="min-w-262.5 w-full text-right text-sm">
-                    <thead className="bg-slate-50 text-xs font-extrabold text-slate-600">
-                      <tr>
-                        <th className="px-3 py-3">رقم العملية</th>
-                        <th className="px-3 py-3">تاريخ الحفظ</th>
-                        <th className="px-3 py-3">كود المستخدم</th>
-                        <th className="px-3 py-3">رقم التكلفة</th>
-                        <th className="px-3 py-3">الباركود</th>
-                        <th className="px-3 py-3">التكلفة القديمة</th>
-                        <th className="px-3 py-3">التكلفة الجديدة</th>
-                        <th className="px-3 py-3">طريقة الاختيار</th>
-                      </tr>
-                    </thead>
+              <label>
+                <span className="mb-2 block text-xs font-bold text-slate-600">
+                  بحث
+                </span>
+                <input
+                  value={historySearch}
+                  onChange={(event) => setHistorySearch(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") {
+                      event.preventDefault();
+                      applyHistoryFilters();
+                    }
+                  }}
+                  placeholder="الكارتة أو الاسم أو الباركود أو المستخدم"
+                  className={inputClass}
+                />
+              </label>
 
-                    <tbody className="divide-y divide-slate-100">
-                      {historyRows.map((row) => (
-                        <tr
-                          key={row.ItemId}
-                          className="hover:bg-slate-50"
-                        >
-                          <td className="px-3 py-3 font-bold">
-                            {row.BatchId}
-                          </td>
+              <div className="flex flex-wrap items-end gap-2 md:col-span-2 xl:col-span-4">
+                <button
+                  type="button"
+                  onClick={applyHistoryFilters}
+                  disabled={historyLoading}
+                  className={primaryButton}
+                >
+                  {historyLoading ? "جاري التحميل..." : "تطبيق الفلاتر"}
+                </button>
 
-                          <td className="px-3 py-3 text-slate-600">
-                            {formatDateTime(row.BatchCreatedAt)}
-                          </td>
+                <button
+                  type="button"
+                  onClick={resetHistoryFilters}
+                  disabled={historyLoading}
+                  className={secondaryButton}
+                >
+                  إعادة ضبط الفلاتر
+                </button>
 
-                          <td className="px-3 py-3 font-semibold">
-                            {row.EnteredByCode || "—"}
-                          </td>
+                <button
+                  type="button"
+                  onClick={() => loadAllHistory(1)}
+                  disabled={historyLoading}
+                  className={secondaryButton}
+                >
+                  ↻ تحديث السجل
+                </button>
+              </div>
+            </div>
 
-                          <td className="px-3 py-3">
-                            {row.CostNumber}
-                          </td>
-
-                          <td
-                            className="px-3 py-3 font-mono font-bold"
-                            dir="ltr"
-                          >
-                            {row.Barcode}
-                          </td>
-
-                          <td className="px-3 py-3">
-                            {formatPrice(row.OldCostPrice)}
-                          </td>
-
-                          <td className="px-3 py-3 font-bold text-cyan-700">
-                            {formatPrice(row.NewCostPrice)}
-                          </td>
-
-                          <td className="px-3 py-3">
-                            {row.SelectionType === "EXACT"
-                              ? "مطابقة مباشرة"
-                              : row.SelectionType === "FALLBACK"
-                                ? "بديل"
-                                : "—"}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                ) : (
-                  <p className="py-8 text-center text-sm font-semibold text-slate-500">
-                    لا يوجد سجل تكاليف محفوظ لهذه الكارتة حتى الآن.
-                  </p>
-                )}
+            {historyError && (
+              <div className="m-5 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-semibold text-red-700">
+                {historyError}
               </div>
             )}
+
+            {/* History table */}
+            <div className="overflow-x-auto">
+              <table className="min-w-312.5 w-full text-right text-sm">
+                <thead className="bg-slate-50 text-xs font-extrabold text-slate-600">
+                  <tr>
+                    <th className="px-4 py-3">رقم العملية</th>
+                    <th className="px-4 py-3">تاريخ التسجيل</th>
+                    <th className="px-4 py-3">رقم الكارتة</th>
+                    <th className="px-4 py-3">اسم الصنف</th>
+                    <th className="px-4 py-3">نوع السمك</th>
+                    <th className="px-4 py-3">رقم التكلفة</th>
+                    <th className="px-4 py-3">الباركود</th>
+                    <th className="px-4 py-3">التكلفة القديمة</th>
+                    <th className="px-4 py-3">التكلفة الجديدة</th>
+                    <th className="px-4 py-3">نوع الاختيار</th>
+                    <th className="px-4 py-3">المستخدم</th>
+                    <th className="px-4 py-3">الملاحظات</th>
+                    <th className="px-4 py-3">إجراء</th>
+                  </tr>
+                </thead>
+
+                <tbody className="divide-y divide-slate-100">
+                  {historyLoading && !historyRows.length && (
+                    <tr>
+                      <td
+                        colSpan={13}
+                        className="px-4 py-12 text-center font-semibold text-slate-500"
+                      >
+                        جاري تحميل سجل التكاليف...
+                      </td>
+                    </tr>
+                  )}
+
+                  {!historyLoading && !historyRows.length && !historyError && (
+                    <tr>
+                      <td
+                        colSpan={13}
+                        className="px-4 py-12 text-center text-slate-500"
+                      >
+                        لا توجد تكاليف مسجلة في الفترة المحددة.
+                      </td>
+                    </tr>
+                  )}
+
+                  {historyRows.map((row, index) => (
+                    <tr
+                      key={`${row.ItemId}-${row.BatchId}-${index}`}
+                      className="transition hover:bg-slate-50"
+                    >
+                      <td className="px-4 py-3 font-extrabold text-cyan-700">
+                        {row.BatchId ?? "—"}
+                      </td>
+
+                      <td className="whitespace-nowrap px-4 py-3 text-slate-600">
+                        {formatDateTime(row.BatchCreatedAt)}
+                      </td>
+
+                      <td className="px-4 py-3 font-bold text-slate-800">
+                        {row.Iteamean ?? "—"}
+                      </td>
+
+                      <td className="px-4 py-3 font-bold text-slate-800">
+                        {row.ItemName ?? row.Itemname ?? "—"}
+                      </td>
+
+                      <td className="px-4 py-3">
+                        {row.FishTypeCode === "whole" ? (
+                          <span className="rounded-lg bg-indigo-50 px-2.5 py-1.5 text-xs font-bold text-indigo-700">
+                            سمك كامل
+                          </span>
+                        ) : (
+                          <span className="rounded-lg bg-cyan-50 px-2.5 py-1.5 text-xs font-bold text-cyan-700">
+                            سمك عادي
+                          </span>
+                        )}
+                      </td>
+
+                      <td className="px-4 py-3 font-bold text-slate-700">
+                        {row.CostNumber ?? "—"}
+                      </td>
+
+                      <td
+                        dir="ltr"
+                        className="px-4 py-3 font-mono font-bold text-slate-800"
+                      >
+                        {row.Barcode ?? "—"}
+                      </td>
+
+                      <td className="px-4 py-3 text-slate-600">
+                        {formatPrice(row.OldCostPrice)}
+                      </td>
+
+                      <td className="px-4 py-3 font-extrabold text-emerald-700">
+                        {formatPrice(row.NewCostPrice)}
+                      </td>
+
+                      <td className="px-4 py-3">
+                        {row.SelectionType === "EXACT" ? (
+                          <span className="rounded-lg bg-emerald-50 px-2 py-1 text-xs font-bold text-emerald-700">
+                            مطابق
+                          </span>
+                        ) : (
+                          <span className="rounded-lg bg-amber-50 px-2 py-1 text-xs font-bold text-amber-700">
+                            جديد
+                          </span>
+                        )}
+                      </td>
+
+                      <td className="px-4 py-3 font-semibold text-slate-700">
+                        {row.EnteredByCode ?? "—"}
+                      </td>
+
+                      <td className="max-w-56 whitespace-normal px-4 py-3 text-slate-600">
+                        {row.Notes || "—"}
+                      </td>
+
+                      <td className="px-4 py-3">
+                        {historyRows.findIndex(
+                          (item) => Number(item.BatchId) === Number(row.BatchId),
+                        ) === index ? (
+                          <button
+                            type="button"
+                            onClick={() => deleteCostBatch(row.BatchId)}
+                            disabled={deletingBatchId !== null || historyLoading}
+                            className="inline-flex items-center justify-center rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-bold text-red-700 transition hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-50"
+                            title="حذف دفعة التكلفة بالكامل بكل تفاصيلها"
+                          >
+                            {deletingBatchId === Number(row.BatchId)
+                              ? "جاري الحذف..."
+                              : "حذف الدفعة بالكامل"}
+                          </button>
+                        ) : null}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            {/* Pagination */}
+            <div className="flex flex-col justify-between gap-3 border-t border-slate-100 p-5 sm:flex-row sm:items-center">
+              <p className="text-sm text-slate-500">
+                الصفحة {historyPagination.page || historyPage} من{" "}
+                {Math.max(1, historyPagination.totalPages || 1)}
+                {" — "}
+                إجمالي النتائج{" "}
+                {Number(historyPagination.total || 0).toLocaleString("en-EG")}
+              </p>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={
+                    historyLoading ||
+                    historyPage <= 1
+                  }
+                  onClick={() => loadAllHistory(historyPage - 1)}
+                  className={secondaryButton}
+                >
+                  السابق
+                </button>
+
+                <span className="rounded-lg bg-slate-100 px-4 py-3 text-sm font-extrabold text-slate-700">
+                  {historyPage}
+                </span>
+
+                <button
+                  type="button"
+                  disabled={
+                    historyLoading ||
+                    historyPage >= (historyPagination.totalPages || 1)
+                  }
+                  onClick={() => loadAllHistory(historyPage + 1)}
+                  className={secondaryButton}
+                >
+                  التالي
+                </button>
+              </div>
+            </div>
           </section>
 
           <div className="mt-8 border-t border-slate-200 py-5 text-center text-xs text-slate-400">
