@@ -1,4 +1,3 @@
-
 import { useNavigate } from "react-router-dom";
 import Header from "../../components/header";
 import { useAuth } from "../../context/authContext";
@@ -6,15 +5,14 @@ import { hasPermission } from "../../helpers/permissions";
 
 const foodDevelopmentSections = [
   {
-    title: "إدارة الأغذية ومشروبات تنمية وتطوير",
-    description:
-      "إدارة ومتابعة الأغذية والمشروبات الخاصة بقطاع التنمية والتطوير.",
+    title: "إدارة المصنعات و الوجبات الجاهزة",
+    description: "إدارة ومتابعة المصنعات و الوجبات الجاهزة.",
     icon: "🍽️",
     path: "/foodandBeverageManagement/processedMeals",
     gradient: "from-red-500 to-rose-500",
     light: "bg-red-50",
     iconColor: "text-red-600",
-    label: "إدارة قطاع الأغذية والمشروبات",
+    label: "إدارة قطاع المصنعات و الوجبات الجاهزة",
     permission: 56,
   },
 ];
@@ -52,11 +50,11 @@ function foodDevelopment() {
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div>
               <h3 className="font-extrabold text-slate-800">
-                إدارة الأغذية ومشروبات تنمية وتطوير
+                إدارة المصنعات و الوجبات الجاهزة
               </h3>
 
               <p className="mt-1 text-sm text-slate-500">
-                اختر القسم للدخول وإدارة بيانات الأغذية والمشروبات.
+                اختر القسم للدخول وإدارة بيانات المصنعات و الوجبات الجاهزة.
               </p>
             </div>
 
@@ -89,11 +87,11 @@ function foodDevelopment() {
 
                   <div>
                     <h1 className="text-3xl font-extrabold text-slate-800">
-                      إدارة الأغذية ومشروبات تنمية وتطوير
+                      إدارةالمصنعات و الوجبات الجاهزة
                     </h1>
 
                     <p className="mt-1 text-sm text-slate-500">
-                      إدارة ومتابعة قطاع الأغذية والمشروبات
+                      إدارة ومتابعة قطاع المصنعات و الوجبات الجاهزة
                     </p>
                   </div>
                 </div>
