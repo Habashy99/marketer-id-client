@@ -1,3 +1,4 @@
+
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
@@ -18,14 +19,12 @@ import {
   Upload,
   CheckCircle2,
   AlertCircle,
-  Egg,
   Store,
   Calculator,
   RotateCcw,
   Download,
   Hash,
   Layers3,
-  Filter,
 } from "lucide-react";
 import Header from "../../header.jsx";
 import { sendHttpReq } from "../../../lib/httpHandler.jsx";
@@ -68,6 +67,130 @@ const money = (v) =>
   });
 
 const cn = (...classes) => classes.filter(Boolean).join(" ");
+
+const hasDifferentValue = (branchValue, baseValue) => {
+  const branchNumber = Number(branchValue ?? 0);
+  const baseNumber = Number(baseValue ?? 0);
+
+  return (
+    Number.isFinite(branchNumber) &&
+    Number.isFinite(baseNumber) &&
+    Math.abs(branchNumber - baseNumber) > 0.000001
+  );
+};
+
+/* =========================================================
+   Supplier Branch Changes
+========================================================= */
+
+function getSupplierBranchStatus(supplier, period, branches) {
+  const factorBranches = new Map();
+  const amountBranches = new Map();
+
+  if (!supplier || !period?.id || !branches?.length) {
+    return {
+      hasFactorChanges: false,
+      hasAmountChanges: false,
+      factorBranchCount: 0,
+      amountBranchCount: 0,
+      factorBranchNames: [],
+      amountBranchNames: [],
+      hasChanges: false,
+    };
+  }
+
+  const products = supplier.products || [];
+
+  products.forEach((product) => {
+    const productKey = keyOf(product);
+
+    const baseFactor =
+      period.productFactors?.[productKey] ?? 1;
+
+    const baseAmount =
+      period.productAdditionalAmounts?.[productKey] ?? 0;
+
+    const branchFactors =
+      period.overrides?.[productKey] || {};
+
+    const branchAmounts =
+      period.additionalAmountOverrides?.[productKey] || {};
+
+    branches.forEach((branch) => {
+      const branchId = String(branch.id);
+
+      const branchFactor =
+        branchFactors[branchId] ?? baseFactor;
+
+      const branchAmount =
+        branchAmounts[branchId] ?? baseAmount;
+
+      if (hasDifferentValue(branchFactor, baseFactor)) {
+        factorBranches.set(branchId, branch.name || branchId);
+      }
+
+      if (hasDifferentValue(branchAmount, baseAmount)) {
+        amountBranches.set(branchId, branch.name || branchId);
+      }
+    });
+  });
+
+  const factorBranchNames = Array.from(factorBranches.values());
+  const amountBranchNames = Array.from(amountBranches.values());
+
+  const hasFactorChanges = factorBranches.size > 0;
+  const hasAmountChanges = amountBranches.size > 0;
+
+  return {
+    hasFactorChanges,
+    hasAmountChanges,
+    factorBranchCount: factorBranches.size,
+    amountBranchCount: amountBranches.size,
+    factorBranchNames,
+    amountBranchNames,
+    hasChanges: hasFactorChanges || hasAmountChanges,
+  };
+}
+
+function SupplierBranchStatus({ status }) {
+  if (!status) return null;
+
+  if (!status.hasChanges) {
+    return (
+      <span
+        title="لا توجد فروع لديها معاملات أو مبالغ إضافية مختلفة عن الإعداد الأساسي"
+        className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-1 text-[10px] font-bold text-emerald-700 ring-1 ring-emerald-100"
+      >
+        <CheckCircle2 size={12} />
+        الفروع مطابقة
+      </span>
+    );
+  }
+
+  return (
+    <div className="flex flex-wrap items-center gap-1.5">
+      {status.hasFactorChanges && (
+        <span
+          title={`الفروع ذات المعامل المختلف: ${status.factorBranchNames.join("، ")}`}
+          className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-1 text-[10px] font-bold text-amber-700 ring-1 ring-amber-200"
+        >
+          <AlertCircle size={11} />
+          معامل متغير ({status.factorBranchCount})
+        </span>
+      )}
+
+      {status.hasAmountChanges && (
+        <span
+          title={`الفروع ذات المبلغ الإضافي المختلف: ${status.amountBranchNames.join("، ")}`}
+          className="inline-flex items-center gap-1 rounded-full bg-orange-50 px-2 py-1 text-[10px] font-bold text-orange-700 ring-1 ring-orange-200"
+        >
+          <AlertCircle size={11} />
+          مبلغ متغير ({status.amountBranchCount})
+        </span>
+      )}
+    </div>
+  );
+}
 
 function StatCard({ title, value, subtitle, icon: Icon, tone = "amber" }) {
   const tones = {
@@ -131,7 +254,13 @@ function Field({ label, children, hint }) {
   );
 }
 
-function SelectField({ value, onChange, disabled, children, className = "" }) {
+function SelectField({
+  value,
+  onChange,
+  disabled,
+  children,
+  className = "",
+}) {
   return (
     <select
       value={value}
@@ -147,7 +276,14 @@ function SelectField({ value, onChange, disabled, children, className = "" }) {
   );
 }
 
-function NumberField({ value, onChange, disabled, min, step, className = "" }) {
+function NumberField({
+  value,
+  onChange,
+  disabled,
+  min,
+  step,
+  className = "",
+}) {
   return (
     <input
       type="number"
@@ -226,6 +362,10 @@ export default function EggSuppliers() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
+  /* =========================================================
+     Load
+  ========================================================= */
+
   const load = useCallback(async () => {
     setLoading(true);
     setError("");
@@ -257,12 +397,23 @@ export default function EggSuppliers() {
     load();
   }, [load]);
 
-  const supplier = suppliers.find((x) => String(x.id) === String(supplierId));
+  /* =========================================================
+     Selected Supplier / Period
+  ========================================================= */
+
+  const supplier = suppliers.find(
+    (x) => String(x.id) === String(supplierId),
+  );
 
   const periods = supplier?.periods || [];
 
   const selectedPeriod =
     periods.find((x) => String(x.id) === String(periodId)) || periods[0];
+
+  const selectedSupplierBranchStatus = useMemo(
+    () => getSupplierBranchStatus(supplier, selectedPeriod, branches),
+    [supplier, selectedPeriod, branches],
+  );
 
   useEffect(() => {
     if (!supplierId) {
@@ -282,6 +433,10 @@ export default function EggSuppliers() {
     }
   }, [supplierId, periods, periodId]);
 
+  /* =========================================================
+     Products
+  ========================================================= */
+
   const allProducts = useMemo(() => {
     const rows = [];
 
@@ -293,9 +448,16 @@ export default function EggSuppliers() {
       const supplierPeriods = s.periods || [];
 
       const activePeriod = supplierId
-        ? supplierPeriods.find((p) => String(p.id) === String(periodId)) ||
-          supplierPeriods[0]
+        ? supplierPeriods.find(
+            (p) => String(p.id) === String(periodId),
+          ) || supplierPeriods[0]
         : supplierPeriods[0];
+
+      const supplierBranchStatus = getSupplierBranchStatus(
+        s,
+        activePeriod,
+        branches,
+      );
 
       (s.products || []).forEach((product) => {
         const productKey = keyOf(product);
@@ -306,12 +468,13 @@ export default function EggSuppliers() {
           _period: activePeriod || null,
           _productKey: productKey,
           _rowKey: `${s.id}:${productKey}`,
+          _supplierBranchStatus: supplierBranchStatus,
         });
       });
     });
 
     return rows;
-  }, [suppliers, supplierId, periodId]);
+  }, [suppliers, supplierId, periodId, branches]);
 
   const visibleProducts = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -327,42 +490,71 @@ export default function EggSuppliers() {
     });
   }, [allProducts, search]);
 
-  const getDraft = (product) => {
-    const key = product._rowKey || keyOf(product);
+  /* =========================================================
+     Draft Helpers
+  ========================================================= */
+
+  const getInitialDraft = useCallback((product) => {
     const productKey = product._productKey || keyOf(product);
     const currentPeriod = product._period || selectedPeriod;
 
-    return (
-      drafts[key] || {
-        factor: currentPeriod?.productFactors?.[productKey] ?? 1,
-        additionalAmount:
-          currentPeriod?.productAdditionalAmounts?.[productKey] ?? 0,
-        type: String(
-          currentPeriod?.productTypes?.[productKey] || product.type || "white",
-        ).toUpperCase(),
-        exchangeMarketType:
-          currentPeriod?.productExchangeMarkets?.[productKey] || "DESERT",
-        calculationMethod:
-          currentPeriod?.productCalculationMethods?.[productKey] ||
-          "AMOUNT_THEN_FACTOR",
-      }
-    );
-  };
+    return {
+      factor: currentPeriod?.productFactors?.[productKey] ?? 1,
 
-  const updateDraft = (product, field, value) => {
-    const key = product._rowKey || keyOf(product);
+      additionalAmount:
+        currentPeriod?.productAdditionalAmounts?.[productKey] ?? 0,
 
-    setDrafts((old) => ({
-      ...old,
-      [key]: {
-        ...getDraft(product),
-        [field]: value,
-      },
-    }));
-  };
+      type: String(
+        currentPeriod?.productTypes?.[productKey] ||
+          product.type ||
+          "white",
+      ).toUpperCase(),
+
+      exchangeMarketType: String(
+        currentPeriod?.productExchangeMarkets?.[productKey] || "DESERT",
+      ).toUpperCase(),
+
+      calculationMethod:
+        currentPeriod?.productCalculationMethods?.[productKey] ||
+        "AMOUNT_THEN_FACTOR",
+    };
+  }, [selectedPeriod]);
+
+  const getDraft = useCallback(
+    (product) => {
+      const key = product._rowKey || keyOf(product);
+
+      return drafts[key] || getInitialDraft(product);
+    },
+    [drafts, getInitialDraft],
+  );
+
+  const updateDraft = useCallback(
+    (product, field, value) => {
+      const key = product._rowKey || keyOf(product);
+
+      setDrafts((old) => {
+        const currentDraft = old[key] || getInitialDraft(product);
+
+        return {
+          ...old,
+          [key]: {
+            ...currentDraft,
+            [field]: value,
+          },
+        };
+      });
+    },
+    [getInitialDraft],
+  );
+
+  /* =========================================================
+     Create Period
+  ========================================================= */
 
   const createPeriod = async (e) => {
     e.preventDefault();
+
     setSaving(true);
     setError("");
     setNotice("");
@@ -373,6 +565,7 @@ export default function EggSuppliers() {
       }
 
       const fd = new FormData();
+
       fd.append("supplierId", newPeriod.supplierId);
       fd.append("startDate", newPeriod.startDate);
       fd.append("file", periodFile);
@@ -390,6 +583,8 @@ export default function EggSuppliers() {
       setSupplierId(String(newPeriod.supplierId));
       setFormOpen(false);
       setPeriodFile(null);
+      setDrafts({});
+      setBranchDrafts({});
 
       await load();
 
@@ -402,11 +597,16 @@ export default function EggSuppliers() {
     }
   };
 
+  /* =========================================================
+     Save Products
+  ========================================================= */
+
   const saveProducts = async () => {
     const groupedProducts = new Map();
 
     visibleProducts.forEach((p) => {
       const currentPeriod = p._period;
+
       if (!currentPeriod?.id) return;
 
       const periodKey = String(currentPeriod.id);
@@ -420,12 +620,26 @@ export default function EggSuppliers() {
 
       const d = getDraft(p);
 
+      const exchangeMarketType = String(
+        d.exchangeMarketType || "DESERT",
+      ).toUpperCase();
+
+      if (
+        !MARKET_OPTIONS.some(
+          (option) => option.value === exchangeMarketType,
+        )
+      ) {
+        throw new Error(
+          `نوع البورصة غير صحيح للمنتج: ${p.name || p.productId || p.id}`,
+        );
+      }
+
       groupedProducts.get(periodKey).products.push({
         productId: Number(p.productId || p.id),
         factor: Number(d.factor),
         additionalAmount: Number(d.additionalAmount),
         type: d.type,
-        exchangeMarketType: d.exchangeMarketType,
+        exchangeMarketType,
         calculationMethod: d.calculationMethod,
       });
     });
@@ -444,17 +658,22 @@ export default function EggSuppliers() {
         const result = await sendHttpReq(
           `egg-supplier-factors/periods/${group.period.id}/products`,
           "PUT",
-          { products: group.products },
+          {
+            products: group.products,
+          },
         );
 
         if (!result?.success) {
           throw new Error(
-            result?.message || `تعذر حفظ معاملات الفترة ${group.period.id}`,
+            result?.message ||
+              `تعذر حفظ معاملات الفترة ${group.period.id}`,
           );
         }
       }
 
       setDrafts({});
+      setBranchDrafts({});
+
       await load();
 
       setNotice(
@@ -469,6 +688,10 @@ export default function EggSuppliers() {
     }
   };
 
+  /* =========================================================
+     Save Branch
+  ========================================================= */
+
   const saveBranch = async (product, branch) => {
     const currentPeriod = product._period;
 
@@ -477,10 +700,11 @@ export default function EggSuppliers() {
       return;
     }
 
-    const productKey = product._productKey || keyOf(product);
     const rowKey = product._rowKey || keyOf(product);
     const branchKey = `${rowKey}:${branch.id}`;
+
     const d = branchDrafts[branchKey] || {};
+    const base = getDraft(product);
 
     setSaving(true);
     setError("");
@@ -491,9 +715,9 @@ export default function EggSuppliers() {
         `egg-supplier-factors/periods/${currentPeriod.id}/products/${product.productId || product.id}/branches/${branch.id}`,
         "PUT",
         {
-          factor: Number(d.factor ?? getDraft(product).factor),
+          factor: Number(d.factor ?? base.factor),
           additionalAmount: Number(
-            d.additionalAmount ?? getDraft(product).additionalAmount,
+            d.additionalAmount ?? base.additionalAmount,
           ),
         },
       );
@@ -502,7 +726,16 @@ export default function EggSuppliers() {
         throw new Error(result?.message || "تعذر حفظ إعداد الفرع");
       }
 
-      setNotice(`تم حفظ إعداد ${branch.name} للمنتج ${product.name}.`);
+      setNotice(
+        `تم حفظ إعداد ${branch.name} للمنتج ${product.name}.`,
+      );
+
+      setBranchDrafts((old) => {
+        const next = { ...old };
+        delete next[branchKey];
+        return next;
+      });
+
       await load();
     } catch (e) {
       setError(e.message || "تعذر حفظ إعداد الفرع");
@@ -511,7 +744,9 @@ export default function EggSuppliers() {
     }
   };
 
-  const hasProducts = visibleProducts.length > 0;
+  /* =========================================================
+     Attachments
+  ========================================================= */
 
   const periodsWithAttachments = useMemo(() => {
     const seen = new Set();
@@ -520,7 +755,10 @@ export default function EggSuppliers() {
     visibleProducts.forEach((p) => {
       const currentPeriod = p._period;
 
-      if (!currentPeriod?.attachment || seen.has(String(currentPeriod.id))) {
+      if (
+        !currentPeriod?.attachment ||
+        seen.has(String(currentPeriod.id))
+      ) {
         return;
       }
 
@@ -535,20 +773,53 @@ export default function EggSuppliers() {
     return result;
   }, [visibleProducts]);
 
+  /* =========================================================
+     Statistics
+  ========================================================= */
+
+  const hasProducts = visibleProducts.length > 0;
+
   const stats = useMemo(() => {
-    const supplierCount = supplierId ? (supplier ? 1 : 0) : suppliers.length;
+    const supplierCount = supplierId
+      ? supplier
+        ? 1
+        : 0
+      : suppliers.length;
+
     const productCount = visibleProducts.length;
+
     const periodCount = supplierId
       ? periods.length
-      : suppliers.reduce((total, s) => total + (s.periods?.length || 0), 0);
-    const withoutPeriod = visibleProducts.filter((p) => !p._period?.id).length;
+      : suppliers.reduce(
+          (total, s) => total + (s.periods?.length || 0),
+          0,
+        );
 
-    return { supplierCount, productCount, periodCount, withoutPeriod };
-  }, [supplierId, supplier, suppliers, visibleProducts, periods.length]);
+    const withoutPeriod = visibleProducts.filter(
+      (p) => !p._period?.id,
+    ).length;
+
+    return {
+      supplierCount,
+      productCount,
+      periodCount,
+      withoutPeriod,
+    };
+  }, [
+    supplierId,
+    supplier,
+    suppliers,
+    visibleProducts,
+    periods.length,
+  ]);
 
   const activeFilterLabel = supplierId
     ? supplier?.name || "المورد المحدد"
     : "جميع الموردين";
+
+  /* =========================================================
+     Render
+  ========================================================= */
 
   return (
     <div dir="rtl" className="min-h-screen bg-[#f5f7fb] text-slate-800">
@@ -635,9 +906,11 @@ export default function EggSuppliers() {
               <button
                 onClick={() => {
                   setNewPeriod({
-                    supplierId: supplierId || String(suppliers[0]?.id || ""),
+                    supplierId:
+                      supplierId || String(suppliers[0]?.id || ""),
                     startDate: new Date().toISOString().slice(0, 10),
                   });
+
                   setPeriodFile(null);
                   setFormOpen(true);
                 }}
@@ -654,7 +927,9 @@ export default function EggSuppliers() {
         {error && (
           <div className="flex items-start gap-3 rounded-2xl border border-red-200 bg-red-50 p-4 text-sm text-red-800 shadow-sm">
             <AlertCircle size={19} className="mt-0.5 shrink-0" />
+
             <div className="flex-1 font-medium leading-6">{error}</div>
+
             <button
               onClick={() => setError("")}
               className="rounded-lg p-1 hover:bg-red-100"
@@ -667,7 +942,9 @@ export default function EggSuppliers() {
         {notice && (
           <div className="flex items-start gap-3 rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-800 shadow-sm">
             <CheckCircle2 size={19} className="mt-0.5 shrink-0" />
+
             <div className="flex-1 font-medium leading-6">{notice}</div>
+
             <button
               onClick={() => setNotice("")}
               className="rounded-lg p-1 hover:bg-emerald-100"
@@ -686,6 +963,7 @@ export default function EggSuppliers() {
             icon={Building2}
             tone="blue"
           />
+
           <StatCard
             title="المنتجات"
             value={stats.productCount}
@@ -693,6 +971,7 @@ export default function EggSuppliers() {
             icon={Package}
             tone="amber"
           />
+
           <StatCard
             title="فترات الموردين"
             value={stats.periodCount}
@@ -700,6 +979,7 @@ export default function EggSuppliers() {
             icon={CalendarDays}
             tone="violet"
           />
+
           <StatCard
             title="منتجات بدون فترة"
             value={stats.withoutPeriod}
@@ -717,15 +997,18 @@ export default function EggSuppliers() {
                 <div className="rounded-xl bg-amber-100 p-2.5 text-amber-700">
                   <CalendarDays size={20} />
                 </div>
+
                 <div>
                   <h2 className="font-extrabold text-slate-900">
                     إنشاء فترة مورد جديدة
                   </h2>
+
                   <p className="mt-1 text-xs text-slate-500">
                     حدد المورد وتاريخ بداية الفترة وارفق ملف الأسعار الخاص بها.
                   </p>
                 </div>
               </div>
+
               <button
                 type="button"
                 onClick={() => setFormOpen(false)}
@@ -743,10 +1026,14 @@ export default function EggSuppliers() {
                 <SelectField
                   value={newPeriod.supplierId}
                   onChange={(e) =>
-                    setNewPeriod({ ...newPeriod, supplierId: e.target.value })
+                    setNewPeriod({
+                      ...newPeriod,
+                      supplierId: e.target.value,
+                    })
                   }
                 >
                   <option value="">اختر المورد</option>
+
                   {suppliers.map((s) => (
                     <option key={s.id} value={s.id}>
                       {s.name}
@@ -762,7 +1049,10 @@ export default function EggSuppliers() {
                   className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm outline-none focus:border-amber-400 focus:ring-4 focus:ring-amber-100"
                   value={newPeriod.startDate}
                   onChange={(e) =>
-                    setNewPeriod({ ...newPeriod, startDate: e.target.value })
+                    setNewPeriod({
+                      ...newPeriod,
+                      startDate: e.target.value,
+                    })
                   }
                 />
               </Field>
@@ -773,14 +1063,18 @@ export default function EggSuppliers() {
               >
                 <label className="flex cursor-pointer items-center gap-2 rounded-xl border border-dashed border-slate-300 bg-slate-50 px-3 py-2.5 text-sm transition hover:border-amber-400 hover:bg-amber-50">
                   <Upload size={17} className="shrink-0 text-amber-600" />
+
                   <span className="min-w-0 flex-1 truncate text-slate-600">
                     {periodFile?.name || "اختيار ملف من الجهاز"}
                   </span>
+
                   <input
                     type="file"
                     required
                     className="hidden"
-                    onChange={(e) => setPeriodFile(e.target.files?.[0] || null)}
+                    onChange={(e) =>
+                      setPeriodFile(e.target.files?.[0] || null)
+                    }
                   />
                 </label>
               </Field>
@@ -793,6 +1087,7 @@ export default function EggSuppliers() {
                   <Save size={16} />
                   {saving ? "جارٍ الحفظ..." : "حفظ الفترة"}
                 </button>
+
                 <button
                   type="button"
                   onClick={() => setFormOpen(false)}
@@ -836,6 +1131,7 @@ export default function EggSuppliers() {
                   size={17}
                   className="absolute right-3 top-3 text-slate-400"
                 />
+
                 <SelectField
                   value={supplierId}
                   onChange={(e) => {
@@ -848,6 +1144,7 @@ export default function EggSuppliers() {
                   className="pr-10"
                 >
                   <option value="">كل الموردين</option>
+
                   {suppliers.map((s) => (
                     <option key={s.id} value={s.id}>
                       {s.name}
@@ -871,12 +1168,19 @@ export default function EggSuppliers() {
                     size={17}
                     className="absolute right-3 top-3 text-slate-400"
                   />
+
                   <SelectField
                     value={selectedPeriod?.id || ""}
-                    onChange={(e) => setPeriodId(e.target.value)}
+                    onChange={(e) => {
+                      setPeriodId(e.target.value);
+                      setDrafts({});
+                      setBranchDrafts({});
+                      setExpandedProduct("");
+                    }}
                     className="pr-10"
                   >
                     <option value="">لا توجد فترات</option>
+
                     {periods.map((p) => (
                       <option key={p.id} value={p.id}>
                         {p.startDate}{" "}
@@ -899,12 +1203,14 @@ export default function EggSuppliers() {
                   size={17}
                   className="absolute right-3 top-3 text-slate-400"
                 />
+
                 <input
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                   placeholder="اسم المنتج، المورد، الباركود أو Itemean..."
                   className="w-full rounded-xl border border-slate-200 bg-white py-2.5 pr-10 pl-3 text-sm outline-none transition placeholder:text-slate-400 focus:border-amber-400 focus:ring-4 focus:ring-amber-100"
                 />
+
                 {search && (
                   <button
                     onClick={() => setSearch("")}
@@ -925,9 +1231,11 @@ export default function EggSuppliers() {
               size={28}
               className="mx-auto animate-spin text-amber-500"
             />
+
             <p className="mt-4 font-bold text-slate-700">
               جارٍ تحميل بيانات الموردين...
             </p>
+
             <p className="mt-1 text-sm text-slate-400">
               يرجى الانتظار حتى اكتمال تحميل المنتجات والفترات.
             </p>
@@ -945,12 +1253,14 @@ export default function EggSuppliers() {
                 <div className="rounded-xl bg-slate-100 p-2.5 text-slate-700">
                   <Package size={20} />
                 </div>
+
                 <div>
                   <h2 className="text-lg font-extrabold text-slate-900">
                     {supplierId
                       ? `منتجات المورد: ${supplier?.name || ""}`
                       : "منتجات جميع الموردين"}
                   </h2>
+
                   <p className="mt-1 text-xs text-slate-500">
                     يتم عرض {visibleProducts.length} منتج
                     {!supplierId
@@ -959,6 +1269,14 @@ export default function EggSuppliers() {
                         ? ` · الفترة تبدأ في ${selectedPeriod.startDate}`
                         : ""}
                   </p>
+
+                  {supplierId && (
+                    <div className="mt-2">
+                      <SupplierBranchStatus
+                        status={selectedSupplierBranchStatus}
+                      />
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -980,6 +1298,7 @@ export default function EggSuppliers() {
                   className="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-4 py-2.5 text-xs font-extrabold text-white shadow-md transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   <Save size={16} />
+
                   {saving
                     ? "جارٍ الحفظ..."
                     : supplierId
@@ -995,13 +1314,20 @@ export default function EggSuppliers() {
                 <span className="h-2 w-2 rounded-full bg-emerald-500" />
                 المنتج مرتبط بفترة ويمكن تعديل معاملاته
               </span>
+
               <span className="inline-flex items-center gap-1.5">
                 <span className="h-2 w-2 rounded-full bg-amber-500" />
                 المنتج بدون فترة ولا يمكن حفظ معاملاته
               </span>
+
               <span className="inline-flex items-center gap-1.5">
                 <Settings2 size={13} />
                 إعدادات الفروع مستقلة عن المعامل الأساسي
+              </span>
+
+              <span className="inline-flex items-center gap-1.5">
+                <AlertCircle size={13} className="text-amber-600" />
+                مؤشرات المورد توضح وجود اختلافات محفوظة في الفروع
               </span>
             </div>
 
@@ -1015,27 +1341,35 @@ export default function EggSuppliers() {
                         المورد
                       </th>
                     )}
+
                     <th className="border-b border-slate-200 px-4 py-4 text-right">
                       بيانات المنتج
                     </th>
+
                     <th className="border-b border-slate-200 px-4 py-4 text-center">
                       نوع البيض
                     </th>
+
                     <th className="border-b border-slate-200 px-4 py-4 text-center">
                       البورصة
                     </th>
+
                     <th className="border-b border-slate-200 px-4 py-4 text-center">
                       المعامل الأساسي
                     </th>
+
                     <th className="border-b border-slate-200 px-4 py-4 text-center">
                       المبلغ الإضافي
                     </th>
+
                     <th className="border-b border-slate-200 px-4 py-4 text-right">
                       طريقة الحساب
                     </th>
+
                     <th className="border-b border-slate-200 px-4 py-4 text-center">
                       الفترة
                     </th>
+
                     <th className="border-b border-slate-200 px-4 py-4 text-center">
                       إعدادات الفروع
                     </th>
@@ -1058,13 +1392,22 @@ export default function EggSuppliers() {
                       >
                         {!supplierId && (
                           <td className="px-4 py-4 align-middle">
-                            <div className="flex items-center gap-2">
-                              <div className="rounded-lg bg-blue-50 p-2 text-blue-700">
-                                <Store size={15} />
+                            <div className="flex min-w-52 flex-col items-start gap-2">
+                              <div className="flex items-center gap-2">
+                                <div className="rounded-lg bg-blue-50 p-2 text-blue-700">
+                                  <Store size={15} />
+                                </div>
+
+                                <span className="max-w-44 font-bold text-slate-700">
+                                  {p._supplier?.name || "—"}
+                                </span>
                               </div>
-                              <span className="max-w-44 font-bold text-slate-700">
-                                {p._supplier?.name || "—"}
-                              </span>
+
+                              <div className="pr-1">
+                                <SupplierBranchStatus
+                                  status={p._supplierBranchStatus}
+                                />
+                              </div>
                             </div>
                           </td>
                         )}
@@ -1074,12 +1417,15 @@ export default function EggSuppliers() {
                             <div className="font-extrabold text-slate-900">
                               {p.name || "بدون اسم"}
                             </div>
+
                             <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px] text-slate-400">
                               <span className="inline-flex items-center gap-1">
                                 <Hash size={11} />
                                 Itemean: {p.itemean || "—"}
                               </span>
+
                               <span className="text-slate-300">|</span>
+
                               <span className="font-mono">
                                 Barcode: {p.barcode || "—"}
                               </span>
@@ -1123,6 +1469,12 @@ export default function EggSuppliers() {
                               </option>
                             ))}
                           </SelectField>
+
+                          {d.exchangeMarketType === "AVERAGE" && (
+                            <span className="mt-1 block text-[10px] font-bold text-emerald-600">
+                              بورصة المتوسط
+                            </span>
+                          )}
                         </td>
 
                         <td className="px-4 py-4 align-middle">
@@ -1181,10 +1533,14 @@ export default function EggSuppliers() {
                         <td className="px-4 py-4 text-center align-middle">
                           {currentPeriod ? (
                             <div className="inline-flex flex-col items-center gap-1">
-                              <StatusPill active>فترة مرتبطة</StatusPill>
+                              <StatusPill active>
+                                فترة مرتبطة
+                              </StatusPill>
+
                               <span className="text-xs font-semibold text-slate-600">
                                 {currentPeriod.startDate || "—"}
                               </span>
+
                               <span className="text-[10px] text-slate-400">
                                 {currentPeriod.endDate
                                   ? `حتى ${currentPeriod.endDate}`
@@ -1193,7 +1549,10 @@ export default function EggSuppliers() {
                             </div>
                           ) : (
                             <div className="inline-flex flex-col items-center gap-1">
-                              <StatusPill active={false}>بدون فترة</StatusPill>
+                              <StatusPill active={false}>
+                                بدون فترة
+                              </StatusPill>
+
                               <span className="text-[10px] text-slate-400">
                                 لا يمكن تعديل المعاملات
                               </span>
@@ -1205,7 +1564,9 @@ export default function EggSuppliers() {
                           <button
                             disabled={!currentPeriod}
                             onClick={() =>
-                              setExpandedProduct(expandedProduct === k ? "" : k)
+                              setExpandedProduct(
+                                expandedProduct === k ? "" : k,
+                              )
                             }
                             className={cn(
                               "inline-flex items-center gap-2 rounded-xl border px-3 py-2.5 text-xs font-bold transition disabled:cursor-not-allowed disabled:opacity-40",
@@ -1215,9 +1576,11 @@ export default function EggSuppliers() {
                             )}
                           >
                             <Settings2 size={15} />
+
                             {expandedProduct === k
                               ? "إخفاء الإعدادات"
                               : "إعدادات الفروع"}
+
                             {expandedProduct === k ? (
                               <ChevronUp size={14} />
                             ) : (
@@ -1250,10 +1613,12 @@ export default function EggSuppliers() {
                         <div className="rounded-xl bg-white p-3 text-amber-700 shadow-sm ring-1 ring-amber-100">
                           <Settings2 size={21} />
                         </div>
+
                         <div>
                           <h3 className="font-extrabold text-slate-900">
                             إعدادات الفروع — {p.name}
                           </h3>
+
                           <p className="mt-1 text-xs leading-5 text-slate-500">
                             المورد:{" "}
                             <strong className="text-slate-700">
@@ -1265,6 +1630,7 @@ export default function EggSuppliers() {
                               {currentPeriod?.startDate || "—"}
                             </strong>
                           </p>
+
                           <p className="mt-1 text-[11px] text-slate-400">
                             يمكنك تخصيص المعامل والمبلغ الإضافي لهذا المنتج في
                             كل فرع بشكل مستقل.
@@ -1301,23 +1667,73 @@ export default function EggSuppliers() {
                               productKey
                             ]?.[String(b.id)] ?? base.additionalAmount;
 
+                          const currentFactor =
+                            d.factor ?? existingFactor;
+
+                          const currentAmount =
+                            d.additionalAmount ?? existingAmount;
+
+                          const factorChanged = hasDifferentValue(
+                            currentFactor,
+                            base.factor,
+                          );
+
+                          const amountChanged = hasDifferentValue(
+                            currentAmount,
+                            base.additionalAmount,
+                          );
+
+                          const hasOverride =
+                            factorChanged || amountChanged;
+
                           return (
                             <div
                               key={b.id}
-                              className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm transition hover:border-amber-200 hover:shadow-md"
+                              className={cn(
+                                "rounded-2xl border bg-white p-4 shadow-sm transition hover:shadow-md",
+                                hasOverride
+                                  ? "border-amber-300 ring-2 ring-amber-100"
+                                  : "border-slate-200 hover:border-amber-200",
+                              )}
                             >
-                              <div className="mb-4 flex items-center justify-between gap-2">
+                              <div className="mb-3 flex items-center justify-between gap-2">
                                 <div className="flex min-w-0 items-center gap-2">
                                   <div className="rounded-lg bg-blue-50 p-2 text-blue-700">
                                     <Store size={16} />
                                   </div>
+
                                   <div className="truncate font-extrabold text-slate-800">
                                     {b.name}
                                   </div>
                                 </div>
+
                                 <span className="shrink-0 rounded-full bg-slate-100 px-2 py-1 text-[10px] font-bold text-slate-500">
                                   فرع
                                 </span>
+                              </div>
+
+                              {/* Branch Difference Indicators */}
+                              <div className="mb-3 flex flex-wrap items-center gap-2">
+                                {factorChanged && (
+                                  <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2.5 py-1 text-[10px] font-bold text-amber-700 ring-1 ring-amber-200">
+                                    <AlertCircle size={12} />
+                                    معامل مختلف
+                                  </span>
+                                )}
+
+                                {amountChanged && (
+                                  <span className="inline-flex items-center gap-1 rounded-full bg-orange-50 px-2.5 py-1 text-[10px] font-bold text-orange-700 ring-1 ring-orange-200">
+                                    <AlertCircle size={12} />
+                                    إضافي مختلف
+                                  </span>
+                                )}
+
+                                {!hasOverride && (
+                                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-[10px] font-bold text-emerald-700 ring-1 ring-emerald-200">
+                                    <CheckCircle2 size={12} />
+                                    مطابق للأساسي
+                                  </span>
+                                )}
                               </div>
 
                               <div className="grid grid-cols-2 gap-3">
@@ -1325,7 +1741,7 @@ export default function EggSuppliers() {
                                   <NumberField
                                     min="0.000001"
                                     step="0.000001"
-                                    value={d.factor ?? existingFactor}
+                                    value={currentFactor}
                                     onChange={(e) =>
                                       setBranchDrafts((old) => ({
                                         ...old,
@@ -1342,7 +1758,7 @@ export default function EggSuppliers() {
                                   <NumberField
                                     min="0"
                                     step="0.01"
-                                    value={d.additionalAmount ?? existingAmount}
+                                    value={currentAmount}
                                     onChange={(e) =>
                                       setBranchDrafts((old) => ({
                                         ...old,
@@ -1359,15 +1775,48 @@ export default function EggSuppliers() {
                               <div className="mt-3 rounded-xl bg-slate-50 px-3 py-2 text-[11px] text-slate-500">
                                 <div className="flex items-center justify-between gap-2">
                                   <span>المعامل الأساسي</span>
+
                                   <strong className="text-slate-700">
                                     {money(base.factor)}
                                   </strong>
                                 </div>
+
                                 <div className="mt-1 flex items-center justify-between gap-2">
-                                  <span>الإضافي الأساسي</span>
-                                  <strong className="text-slate-700">
-                                    {money(base.additionalAmount)}
+                                  <span>معامل الفرع</span>
+
+                                  <strong
+                                    className={
+                                      factorChanged
+                                        ? "font-extrabold text-amber-700"
+                                        : "text-slate-700"
+                                    }
+                                  >
+                                    {money(currentFactor)}
                                   </strong>
+                                </div>
+
+                                <div className="mt-2 border-t border-slate-200 pt-2">
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span>الإضافي الأساسي</span>
+
+                                    <strong className="text-slate-700">
+                                      {money(base.additionalAmount)}
+                                    </strong>
+                                  </div>
+
+                                  <div className="mt-1 flex items-center justify-between gap-2">
+                                    <span>إضافي الفرع</span>
+
+                                    <strong
+                                      className={
+                                        amountChanged
+                                          ? "font-extrabold text-orange-700"
+                                          : "text-slate-700"
+                                      }
+                                    >
+                                      {money(currentAmount)}
+                                    </strong>
+                                  </div>
                                 </div>
                               </div>
 
@@ -1377,6 +1826,7 @@ export default function EggSuppliers() {
                                 className="mt-3 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-amber-500 py-2.5 text-xs font-extrabold text-white transition hover:bg-amber-600 disabled:opacity-50"
                               >
                                 <Save size={14} />
+
                                 {saving
                                   ? "جارٍ الحفظ..."
                                   : "حفظ إعداد هذا الفرع"}
@@ -1409,16 +1859,19 @@ export default function EggSuppliers() {
                         <div className="rounded-xl bg-blue-50 p-2.5 text-blue-700">
                           <FileText size={19} />
                         </div>
+
                         <div className="min-w-0 flex-1">
                           <p className="truncate text-sm font-extrabold text-slate-800">
                             {period.attachment.originalName}
                           </p>
+
                           <p className="mt-1 truncate text-[11px] text-slate-500">
                             {attachmentSupplier?.name || "مورد غير محدد"}
                             {" · "}
                             {period.startDate || "تاريخ غير محدد"}
                           </p>
                         </div>
+
                         <a
                           className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-blue-200 bg-white px-3 py-2 text-xs font-bold text-blue-700 transition hover:bg-blue-50"
                           href={`${API_BASE_URL}/egg-supplier-factors/attachments/${period.id}`}
@@ -1453,9 +1906,11 @@ export default function EggSuppliers() {
                 </span>
                 الإضافي أولًا ثم المعامل
               </div>
+
               <p className="text-sm font-bold text-slate-800">
                 (سعر البورصة + المبلغ الإضافي) × المعامل
               </p>
+
               <p className="mt-2 text-xs leading-5 text-slate-500">
                 يتم إضافة المبلغ المحدد إلى سعر البورصة أولًا، ثم ضرب الناتج في
                 المعامل.
@@ -1469,9 +1924,11 @@ export default function EggSuppliers() {
                 </span>
                 المعامل أولًا ثم الإضافي
               </div>
+
               <p className="text-sm font-bold text-slate-800">
                 (سعر البورصة × المعامل) + المبلغ الإضافي
               </p>
+
               <p className="mt-2 text-xs leading-5 text-slate-500">
                 يتم ضرب سعر البورصة في المعامل أولًا، ثم إضافة المبلغ المحدد إلى
                 الناتج.

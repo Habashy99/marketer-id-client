@@ -985,6 +985,14 @@ function EggsDashboardContent({
     ? eggs.periodPrices
     : [];
 
+  const basicProducts = Array.isArray(eggs.basicProducts)
+    ? eggs.basicProducts
+    : [];
+
+  const manufacturedProducts = Array.isArray(eggs.manufacturedProducts)
+    ? eggs.manufacturedProducts
+    : [];
+
   const [search, setSearch] = useState("");
   const [eggTypeFilter, setEggTypeFilter] = useState("all");
   const [exchangeFilter, setExchangeFilter] = useState("all");
@@ -993,11 +1001,11 @@ function EggsDashboardContent({
     const searchValue = search.trim().toLowerCase();
 
     return latestPrices.filter((item) => {
-      const eggType = String(item.egg_type ?? "").toLowerCase();
+      const eggType = String(item.eggType ?? "").toLowerCase();
       const exchangeName = String(
-        item.exchange_name_snapshot ?? "",
+        item.exchangeName ?? "",
       ).toLowerCase();
-      const eggLabel = String(item.egg_type_label_snapshot ?? "").toLowerCase();
+      const eggLabel = String(item.eggTypeLabel ?? "").toLowerCase();
 
       const matchesSearch =
         !searchValue ||
@@ -1010,7 +1018,7 @@ function EggsDashboardContent({
 
       const matchesExchange =
         exchangeFilter === "all" ||
-        String(item.exchange_type_id) === exchangeFilter;
+        String(item.exchangeTypeId) === exchangeFilter;
 
       return matchesSearch && matchesEggType && matchesExchange;
     });
@@ -1020,10 +1028,10 @@ function EggsDashboardContent({
     const unique = new Map();
 
     latestPrices.forEach((item) => {
-      const id = item.exchange_type_id;
+      const id = item.exchangeTypeId;
 
       if (id !== null && id !== undefined) {
-        unique.set(String(id), item.exchange_name_snapshot || `بورصة ${id}`);
+        unique.set(String(id), item.exchangeName || `بورصة ${id}`);
       }
     });
 
@@ -1160,6 +1168,102 @@ function EggsDashboardContent({
         </div>
       </div>
 
+      <div className="mt-6 grid grid-cols-1 gap-5 xl:grid-cols-2">
+        <div className="overflow-hidden rounded-2xl border border-gray-100 bg-white shadow-sm">
+          <div className="flex items-center justify-between border-b border-gray-100 p-5">
+            <div>
+              <h3 className="font-bold text-gray-800">المنتجات الأساسية للبيض</h3>
+              <p className="mt-1 text-xs text-gray-400">
+                الأصناف النشطة المصنفة EGG في CostProducts
+              </p>
+            </div>
+            <span className="rounded-full bg-amber-50 px-3 py-1 text-sm font-bold text-amber-700">
+              {basicProducts.length}
+            </span>
+          </div>
+          {basicProducts.length === 0 ? (
+            <div className="p-8 text-center text-sm text-gray-400">
+              لا توجد منتجات أساسية نشطة للبيض.
+            </div>
+          ) : (
+            <div className="max-h-105 overflow-auto">
+              <table className="w-full min-w-140 text-right text-sm">
+                <thead className="sticky top-0 bg-gray-50 text-gray-500">
+                  <tr>
+                    <th className="px-4 py-3">الصنف</th>
+                    <th className="px-4 py-3">الباركود</th>
+                    <th className="px-4 py-3">Itemean</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-100">
+                  {basicProducts.map((product) => (
+                    <tr key={product.id} className="hover:bg-amber-50/40">
+                      <td className="px-4 py-3 font-semibold text-gray-800">{product.name || "—"}</td>
+                      <td className="px-4 py-3 text-gray-600">{product.barcode || "—"}</td>
+                      <td className="px-4 py-3 text-gray-600">{product.itemean || "—"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+
+        <div className="overflow-hidden rounded-2xl border border-gray-100 bg-white shadow-sm">
+          <div className="flex items-center justify-between border-b border-gray-100 p-5">
+            <div>
+              <h3 className="font-bold text-gray-800">المنتجات المصنعة المرتبطة بالبيض</h3>
+              <p className="mt-1 text-xs text-gray-400">
+                منتجات EGG_MANUFACTURED التي تحتوي وصفتها النشطة على مكوّن من EGG
+              </p>
+            </div>
+            <span className="rounded-full bg-green-50 px-3 py-1 text-sm font-bold text-green-700">
+              {manufacturedProducts.length}
+            </span>
+          </div>
+          {manufacturedProducts.length === 0 ? (
+            <div className="p-8 text-center text-sm text-gray-400">
+              لا توجد منتجات مصنعة مرتبطة بمنتجات البيض الأساسية.
+            </div>
+          ) : (
+            <div className="max-h-105 overflow-auto">
+              <table className="w-full min-w-160 text-right text-sm">
+                <thead className="sticky top-0 bg-gray-50 text-gray-500">
+                  <tr>
+                    <th className="px-4 py-3">المنتج المصنع</th>
+                    <th className="px-4 py-3">الباركود</th>
+                    <th className="px-4 py-3">الإنتاج</th>
+                    <th className="px-4 py-3">تكلفة الوحدة</th>
+                    <th className="px-4 py-3">مكونات البيض</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-100">
+                  {manufacturedProducts.map((product) => (
+                    <tr key={product.id} className="align-top hover:bg-green-50/40">
+                      <td className="px-4 py-3 font-semibold text-gray-800">{product.name || "—"}</td>
+                      <td className="px-4 py-3 text-gray-600">{product.barcode || "—"}</td>
+                      <td className="px-4 py-3 text-gray-600">{number(product.outputQuantity)}</td>
+                      <td className="px-4 py-3 font-bold text-green-700">
+                        {product.unitCost == null ? "—" : money(product.unitCost)}
+                      </td>
+                      <td className="px-4 py-3">
+                        <div className="space-y-1">
+                          {(Array.isArray(product.ingredients) ? product.ingredients : []).map((ingredient) => (
+                            <div key={ingredient.id} className="text-xs text-gray-600">
+                              {ingredient.productName || "بيض"} — {number(ingredient.eggsUsed)} بيضة
+                            </div>
+                          ))}
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      </div>
+
       <div className="mt-6 overflow-hidden rounded-2xl border border-gray-100 bg-white shadow-sm">
         <div className="border-b border-gray-100 p-5">
           <div className="flex flex-col justify-between gap-3 lg:flex-row lg:items-center">
@@ -1268,19 +1372,19 @@ function EggsDashboardContent({
                   <tr
                     key={
                       item.id ??
-                      `${item.egg_type}-${item.exchange_type_id}-${index}`
+                      `${item.eggType}-${item.exchangeTypeId}-${index}`
                     }
                     className="transition hover:bg-amber-50/50"
                   >
                     <td className="whitespace-nowrap px-4 py-4">
                       <span className="font-semibold text-gray-800">
-                        {item.egg_type_label_snapshot ||
-                          getEggTypeLabel(item.egg_type)}
+                        {item.eggTypeLabel ||
+                          getEggTypeLabel(item.eggType)}
                       </span>
                     </td>
 
                     <td className="whitespace-nowrap px-4 py-4 text-gray-600">
-                      {item.exchange_name_snapshot || "—"}
+                      {item.exchangeName || "—"}
                     </td>
 
                     <td className="whitespace-nowrap px-4 py-4 font-bold text-amber-700">
@@ -1288,22 +1392,22 @@ function EggsDashboardContent({
                     </td>
 
                     <td className="whitespace-nowrap px-4 py-4 text-gray-600">
-                      {formatDate(item.exchange_date)}
+                      {formatDate(item.exchangeDate)}
                     </td>
 
                     <td className="whitespace-nowrap px-4 py-4 text-gray-600">
-                      {formatDate(item.saved_at)}
+                      {formatDate(item.savedAt)}
                     </td>
 
                     <td className="whitespace-nowrap px-4 py-4">
                       <span
                         className={`rounded-full px-3 py-1 text-xs font-semibold ${
-                          item.is_average
+                          item.isAverage
                             ? "bg-purple-100 text-purple-700"
                             : "bg-blue-100 text-blue-700"
                         }`}
                       >
-                        {item.is_average ? "متوسط" : "سعر عادي"}
+                        {item.isAverage ? "متوسط" : "سعر عادي"}
                       </span>
                     </td>
                   </tr>
@@ -1346,16 +1450,16 @@ function EggsDashboardContent({
               <tbody className="divide-y divide-gray-100">
                 {periodPrices.map((item, index) => (
                   <tr
-                    key={item.id ?? `${item.save_batch_id}-${index}`}
+                    key={item.id ?? `${item.saveBatchId}-${index}`}
                     className="transition hover:bg-gray-50"
                   >
                     <td className="whitespace-nowrap px-4 py-4 font-semibold text-gray-800">
-                      {item.egg_type_label_snapshot ||
-                        getEggTypeLabel(item.egg_type)}
+                      {item.eggTypeLabel ||
+                        getEggTypeLabel(item.eggType)}
                     </td>
 
                     <td className="whitespace-nowrap px-4 py-4 text-gray-600">
-                      {item.exchange_name_snapshot || "—"}
+                      {item.exchangeName || "—"}
                     </td>
 
                     <td className="whitespace-nowrap px-4 py-4 font-bold text-amber-700">
@@ -1363,15 +1467,15 @@ function EggsDashboardContent({
                     </td>
 
                     <td className="whitespace-nowrap px-4 py-4 text-gray-600">
-                      {formatDate(item.exchange_date)}
+                      {formatDate(item.exchangeDate)}
                     </td>
 
                     <td className="whitespace-nowrap px-4 py-4 text-gray-600">
-                      {formatDate(item.saved_at)}
+                      {formatDate(item.savedAt)}
                     </td>
 
                     <td className="whitespace-nowrap px-4 py-4 text-xs text-gray-500">
-                      {item.save_batch_id || "—"}
+                      {item.saveBatchId || "—"}
                     </td>
                   </tr>
                 ))}
