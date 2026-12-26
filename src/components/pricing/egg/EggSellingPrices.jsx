@@ -1,3 +1,4 @@
+
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import Header from "../../header.jsx";
@@ -24,6 +25,7 @@ import {
 
 const TODAY = new Date().toISOString().slice(0, 10);
 const API_BASE = "/egg-selling-prices";
+
 const CATEGORIES = [
   "الإسكندرية",
   "القاهرة",
@@ -33,6 +35,7 @@ const CATEGORIES = [
   "الجيزة",
   "أسيوط",
 ];
+
 const EGG_TYPES = {
   WHITE: "بيض أبيض",
   RED: "بيض أحمر",
@@ -89,9 +92,11 @@ function StatCard({ icon: Icon, label, value, hint, tone = "amber" }) {
       <div className="flex items-start justify-between gap-3">
         <div>
           <p className="text-sm font-medium text-slate-500">{label}</p>
+
           <p className="mt-2 text-2xl font-extrabold tracking-tight text-slate-900">
             {value}
           </p>
+
           {hint && <p className="mt-1 text-xs text-slate-400">{hint}</p>}
         </div>
 
@@ -109,24 +114,36 @@ function EggSellingPrices() {
   const [products, setProducts] = useState([]);
   const [margins, setMargins] = useState([]);
   const [history, setHistory] = useState([]);
+
   const [categories, setCategories] = useState(CATEGORIES);
+
   const [selectedDate, setSelectedDate] = useState(TODAY);
   const [search, setSearch] = useState("");
+
   const [eggTypeFilter, setEggTypeFilter] = useState("ALL");
   const [categoryFilter, setCategoryFilter] = useState("ALL");
+
   const [showHistory, setShowHistory] = useState(false);
   const [historyCategory, setHistoryCategory] = useState("ALL");
   const [historyDate, setHistoryDate] = useState("");
+
   const [showForm, setShowForm] = useState(false);
   const [editingMargin, setEditingMargin] = useState(null);
+
   const [formProductId, setFormProductId] = useState("");
+  const [productSearch, setProductSearch] = useState("");
+  const [showProductOptions, setShowProductOptions] = useState(false);
+
   const [formMargins, setFormMargins] = useState(createEmptyMargins());
+
   const [editValues, setEditValues] = useState({
     profitMargin: "",
     additionalAmount: "0",
   });
+
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
+
   const [error, setError] = useState("");
   const [notice, setNotice] = useState({ type: "", message: "" });
 
@@ -137,13 +154,15 @@ function EggSellingPrices() {
     try {
       const [costData, marginData, categoryData] = await Promise.all([
         apiRequest(`/costs?date=${encodeURIComponent(selectedDate)}`),
-        apiRequest(`/margins`),
+        apiRequest("/margins"),
         apiRequest("/categories"),
       ]);
 
       setProducts(Array.isArray(costData.products) ? costData.products : []);
 
-      setMargins(Array.isArray(marginData.margins) ? marginData.margins : []);
+      setMargins(
+        Array.isArray(marginData.margins) ? marginData.margins : [],
+      );
 
       setCategories(
         Array.isArray(categoryData.categories) && categoryData.categories.length
@@ -225,7 +244,9 @@ function EggSellingPrices() {
         product.highestCost !== null && product.highestCost !== undefined,
     ).length;
 
-    const marginValues = activeMargins.map((item) => number(item.profitMargin));
+    const marginValues = activeMargins.map((item) =>
+      number(item.profitMargin),
+    );
 
     return {
       products: products.length,
@@ -238,11 +259,40 @@ function EggSellingPrices() {
     };
   }, [products, activeMargins]);
 
+  const selectedFormProduct = useMemo(
+    () =>
+      products.find(
+        (product) => String(product.productId) === String(formProductId),
+      ),
+    [products, formProductId],
+  );
+
+  const filteredFormProducts = useMemo(() => {
+    const keyword = productSearch.trim().toLocaleLowerCase("ar");
+
+    return products.filter((product) => {
+      if (!keyword) return true;
+
+      return [
+        product.productName,
+        product.productCode,
+        product.itemean,
+        product.barcode,
+      ].some((value) =>
+        text(value).toLocaleLowerCase("ar").includes(keyword),
+      );
+    });
+  }, [products, productSearch]);
+
   const resetForm = () => {
     setShowForm(false);
     setEditingMargin(null);
     setFormProductId("");
+    setProductSearch("");
+    setShowProductOptions(false);
+
     setFormMargins(createEmptyMargins());
+
     setEditValues({
       profitMargin: "",
       additionalAmount: "0",
@@ -252,11 +302,16 @@ function EggSellingPrices() {
   const openCreate = (productId = "") => {
     setEditingMargin(null);
     setFormProductId(String(productId || ""));
+    setProductSearch("");
+    setShowProductOptions(false);
+
     setFormMargins(createEmptyMargins());
+
     setEditValues({
       profitMargin: "",
       additionalAmount: "0",
     });
+
     setNotice({ type: "", message: "" });
     setShowForm(true);
   };
@@ -264,12 +319,23 @@ function EggSellingPrices() {
   const openEdit = (margin) => {
     setEditingMargin(margin);
     setFormProductId(String(margin.productId || ""));
+
+    setProductSearch("");
+    setShowProductOptions(false);
+
     setEditValues({
       profitMargin: String(margin.profitMargin ?? ""),
       additionalAmount: String(margin.additionalAmount ?? 0),
     });
+
     setNotice({ type: "", message: "" });
     setShowForm(true);
+  };
+
+  const selectFormProduct = (product) => {
+    setFormProductId(String(product.productId));
+    setProductSearch("");
+    setShowProductOptions(false);
   };
 
   const updateFormMargin = (category, field, value) => {
@@ -322,7 +388,8 @@ function EggSellingPrices() {
         const values = categories.map((category) => ({
           sellingCategory: category,
           profitMargin: formMargins[category]?.profitMargin,
-          additionalAmount: formMargins[category]?.additionalAmount ?? "0",
+          additionalAmount:
+            formMargins[category]?.additionalAmount ?? "0",
         }));
 
         const invalid = values.find(
@@ -463,6 +530,7 @@ function EggSellingPrices() {
 
               <label className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm">
                 <CalendarDays size={16} className="text-amber-700" />
+
                 <input
                   type="date"
                   value={selectedDate}
@@ -590,6 +658,7 @@ function EggSellingPrices() {
                     <label className="mb-1.5 block text-xs font-bold text-slate-500">
                       الصنف
                     </label>
+
                     <div className="rounded-xl bg-slate-50 px-3 py-3 text-sm font-bold">
                       {editingMargin.productName || "—"}
                     </div>
@@ -599,6 +668,7 @@ function EggSellingPrices() {
                     <label className="mb-1.5 block text-xs font-bold text-slate-500">
                       منطقة البيع
                     </label>
+
                     <div className="rounded-xl bg-slate-50 px-3 py-3 text-sm font-bold">
                       {editingMargin.sellingCategory}
                     </div>
@@ -608,6 +678,7 @@ function EggSellingPrices() {
                     <label className="mb-1.5 block text-xs font-bold text-slate-500">
                       نوع البيض
                     </label>
+
                     <div className="rounded-xl bg-slate-50 px-3 py-3 text-sm font-bold">
                       {EGG_TYPES[editingMargin.eggType] ||
                         editingMargin.eggType}
@@ -618,6 +689,7 @@ function EggSellingPrices() {
                     <label className="mb-1.5 block text-xs font-bold text-slate-500">
                       هامش الربح %
                     </label>
+
                     <input
                       className={inputClass}
                       type="number"
@@ -638,6 +710,7 @@ function EggSellingPrices() {
                     <label className="mb-1.5 block text-xs font-bold text-slate-500">
                       مبلغ إضافي
                     </label>
+
                     <input
                       className={inputClass}
                       type="number"
@@ -656,28 +729,137 @@ function EggSellingPrices() {
               ) : (
                 <>
                   <div className="grid gap-3 md:grid-cols-3">
-                    <div className="md:col-span-2">
+                    <div className="relative md:col-span-2">
                       <label className="mb-1.5 block text-xs font-bold text-slate-500">
                         الصنف
                       </label>
 
-                      <select
-                        className={inputClass}
-                        value={formProductId}
-                        onChange={(e) => setFormProductId(e.target.value)}
-                      >
-                        <option value="">اختر صنف البيض</option>
+                      <div className="relative">
+                        <div className="relative">
+                          <Search
+                            size={17}
+                            className="absolute right-3 top-3 text-slate-400"
+                          />
 
-                        {products.map((product) => (
-                          <option
-                            key={product.productId}
-                            value={product.productId}
+                          <input
+                            className={`${inputClass} pr-10 pl-10`}
+                            type="text"
+                            placeholder="ابحث باسم الصنف أو الباركود..."
+                            value={
+                              showProductOptions
+                                ? productSearch
+                                : selectedFormProduct
+                                  ? `${selectedFormProduct.productName} — ${
+                                      selectedFormProduct.barcode ||
+                                      selectedFormProduct.itemean ||
+                                      selectedFormProduct.productCode ||
+                                      ""
+                                    }`
+                                  : productSearch
+                            }
+                            onFocus={() => {
+                              setProductSearch("");
+                              setShowProductOptions(true);
+                            }}
+                            onChange={(event) => {
+                              setProductSearch(event.target.value);
+                              setShowProductOptions(true);
+                              setFormProductId("");
+                            }}
+                            onKeyDown={(event) => {
+                              if (event.key === "Escape") {
+                                setShowProductOptions(false);
+                                setProductSearch("");
+                              }
+
+                              if (
+                                event.key === "Enter" &&
+                                filteredFormProducts.length === 1
+                              ) {
+                                event.preventDefault();
+                                selectFormProduct(filteredFormProducts[0]);
+                              }
+                            }}
+                          />
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setShowProductOptions((value) => !value);
+                              setProductSearch("");
+                            }}
+                            className="absolute left-3 top-2.5 rounded-lg p-1 text-slate-400 hover:bg-slate-100"
+                            title="عرض الأصناف"
                           >
-                            {product.productName} —{" "}
-                            {product.barcode || product.itemean}
-                          </option>
-                        ))}
-                      </select>
+                            <ChevronDown
+                              size={18}
+                              className={`transition-transform ${
+                                showProductOptions ? "rotate-180" : ""
+                              }`}
+                            />
+                          </button>
+                        </div>
+
+                        {showProductOptions && (
+                          <>
+                            <button
+                              type="button"
+                              aria-label="إغلاق قائمة الأصناف"
+                              className="fixed inset-0 z-10 cursor-default"
+                              onClick={() =>
+                                setShowProductOptions(false)
+                              }
+                            />
+
+                            <div className="absolute right-0 top-full z-20 mt-2 max-h-72 w-full overflow-y-auto rounded-xl border border-slate-200 bg-white shadow-xl">
+                              {filteredFormProducts.length === 0 ? (
+                                <div className="p-4 text-center text-sm text-slate-500">
+                                  لا توجد أصناف مطابقة للبحث.
+                                </div>
+                              ) : (
+                                filteredFormProducts.map((product) => (
+                                  <button
+                                    key={product.productId}
+                                    type="button"
+                                    onClick={() =>
+                                      selectFormProduct(product)
+                                    }
+                                    className={`flex w-full flex-col gap-1 border-b border-slate-100 px-4 py-3 text-right transition last:border-0 hover:bg-amber-50 ${
+                                      String(product.productId) ===
+                                      String(formProductId)
+                                        ? "bg-amber-50"
+                                        : ""
+                                    }`}
+                                  >
+                                    <span className="text-sm font-bold text-slate-800">
+                                      {product.productName || "صنف بدون اسم"}
+                                    </span>
+
+                                    <span className="text-xs text-slate-500">
+                                      الباركود: {product.barcode || "—"}
+                                      {" · "}
+                                      الكود:{" "}
+                                      {product.productCode ||
+                                        product.itemean ||
+                                        "—"}
+                                    </span>
+
+                                    <span className="text-xs font-semibold text-amber-700">
+                                      {EGG_TYPES[product.eggType] ||
+                                        "نوع البيض غير محدد"}
+                                    </span>
+                                  </button>
+                                ))
+                              )}
+                            </div>
+                          </>
+                        )}
+                      </div>
+
+                      <p className="mt-1.5 text-xs text-slate-400">
+                        يمكنك البحث بالاسم أو الباركود، أو فتح القائمة واختيار
+                        الصنف مباشرة.
+                      </p>
                     </div>
 
                     <div>
@@ -686,12 +868,8 @@ function EggSellingPrices() {
                       </label>
 
                       <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-3 text-sm font-bold">
-                        {EGG_TYPES[
-                          products.find(
-                            (p) =>
-                              String(p.productId) === String(formProductId),
-                          )?.eggType
-                        ] || "يُحدد من تصنيف الصنف"}
+                        {EGG_TYPES[selectedFormProduct?.eggType] ||
+                          "يُحدد من تصنيف الصنف"}
                       </div>
                     </div>
                   </div>
@@ -700,8 +878,14 @@ function EggSellingPrices() {
                     <table className="w-full min-w-212.5 text-sm">
                       <thead className="bg-slate-50 text-xs text-slate-500">
                         <tr>
-                          <th className="px-4 py-3 text-right">منطقة البيع</th>
-                          <th className="px-4 py-3 text-right">هامش الربح %</th>
+                          <th className="px-4 py-3 text-right">
+                            منطقة البيع
+                          </th>
+
+                          <th className="px-4 py-3 text-right">
+                            هامش الربح %
+                          </th>
+
                           <th className="px-4 py-3 text-right">
                             مبلغ إضافي (جنيه)
                           </th>
@@ -743,7 +927,8 @@ function EggSellingPrices() {
                                 min="0"
                                 step="0.01"
                                 value={
-                                  formMargins[category]?.additionalAmount ?? "0"
+                                  formMargins[category]?.additionalAmount ??
+                                  "0"
                                 }
                                 onChange={(e) =>
                                   updateFormMargin(
@@ -867,7 +1052,9 @@ function EggSellingPrices() {
                     <th className="px-4 py-3 text-right">التكلفة</th>
                     <th className="px-4 py-3 text-right">المورد الأعلى</th>
                     <th className="px-4 py-3 text-right">سعر البورصة</th>
-                    <th className="px-4 py-3 text-right">هوامش وأسعار البيع</th>
+                    <th className="px-4 py-3 text-right">
+                      هوامش وأسعار البيع
+                    </th>
                     <th className="px-4 py-3 text-center">إجراء</th>
                   </tr>
                 </thead>
@@ -974,7 +1161,8 @@ function EggSellingPrices() {
                                         eggType: product.eggType,
                                         sellingCategory: item.category,
                                         profitMargin: item.profitMargin,
-                                        additionalAmount: item.additionalAmount,
+                                        additionalAmount:
+                                          item.additionalAmount,
                                       })
                                     }
                                     className="rounded-md p-1 text-blue-600 hover:bg-blue-50"
@@ -1116,7 +1304,9 @@ function EggSellingPrices() {
                             {EGG_TYPES[item.eggType] || item.eggType}
                           </td>
 
-                          <td className="px-4 py-3">{item.sellingCategory}</td>
+                          <td className="px-4 py-3">
+                            {item.sellingCategory}
+                          </td>
 
                           <td className="px-4 py-3 font-bold">
                             {number(item.profitMargin).toFixed(2)}%
